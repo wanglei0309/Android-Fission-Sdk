@@ -119,7 +119,7 @@ dependencies {
     api rootProject.ext.dependencies["replaying"]
     api rootProject.ext.dependencies["utilcodex"]
 
-    implementation(name: 'fissionsdk_v2-release-v2.1.46', ext: 'aar')
+    implementation(name: 'fissionsdk_v2-release-v2.4.7', ext: 'aar')
 
     // 支付链路依赖（交付 aar 不内嵌，由宿主提供）
     implementation 'org.bouncycastle:bcprov-jdk18on:1.83'

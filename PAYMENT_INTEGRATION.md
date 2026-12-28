@@ -1,7 +1,27 @@
 # 支付能力接入说明（设备侧）
 
-> **当前 SDK 版本：** v2.1.46（高于历史交付版 v2.1.45）  
-> **版本变更记录：** [SDK_CHANGELOG.md](./SDK_CHANGELOG.md)
+> **当前 SDK 版本：** v2.4.7  
+> **分层打包与新增能力接入（推荐先读）：** [docs/PAYMENT_SDK_LAYERED_INTEGRATION_ZH.md](./docs/PAYMENT_SDK_LAYERED_INTEGRATION_ZH.md) · [EN](./docs/PAYMENT_SDK_LAYERED_INTEGRATION_EN.md)  
+> **架构说明：** [docs/PAYMENT_WATCH_SDK_ARCHITECTURE.md](./docs/PAYMENT_WATCH_SDK_ARCHITECTURE.md) · [docs/INFINEON_SDK_2_3_2_UPGRADE.md](./docs/INFINEON_SDK_2_3_2_UPGRADE.md)  
+> **详细 API 参考（本文）：** [PAYMENT_INTEGRATION_EN.md](./PAYMENT_INTEGRATION_EN.md)  
+> **版本变更记录：** [SDK_CHANGELOG.md](./SDK_CHANGELOG.md)  
+> **打包命令：** `.\scripts\package-payment-sdk.ps1` → `exports/payment-sdk-2.4.7/`
+
+## 分层架构（与英飞凌 Architecture Overview 对齐）
+
+```
+宿主 App
+  ├── Wallet SDK（发卡后端，AAR 2.4.7）
+  ├── Wearable SDK（安全单元 / APDU / CDCVM，:secora_wearable 源码）
+  ├── iWearable API（传输契约，:iwearable 2.4.7，含 ODM 扩展 IOdmSharedLink）
+  └── Fission SDK
+        ├── FissionSdkBleManage（扫描 / 配对 / 运动健康主 BLE）
+        └── RxBleSecoraProtocol（共享 GATT 上的 SECORA，实现 IOdmSharedLink）
+```
+
+英飞凌自带 `secora-ble-sdk` 仅用于 **独立** `FissionPayManage.connect()`；Titan / LA66 推荐 **`connectOverFissionBle()`**。
+
+手表卡包 UI 同步仍走裂变应用层协议（`AT+FSS` / `AT+PIN` / `AT+ICP` / `0701–0703`，见 `支付卡片应用层协议.md`），不属于 iWearable 范畴。
 
 本文面向已经在用 `fissionsdk_v2` 的存量客户，说明如何启用手表支付能力、与 Fission 主 BLE 共存，以及升级时需要注意的约束。
 
@@ -29,9 +49,7 @@ gradlew :bundle_core:assembleRelease
 
 | 项目 | 值 |
 | --- | --- |
-| 产物路径 | `bundle_core/build/outputs/aar/fissionsdk_v2-release-v2.1.46.aar` |
-| 构建命令 | `gradlew :bundle_core:assembleRelease` |
-| 文件大小 | 约 8.87 MB（2026-08-27 构建） |
+| 产物路径 | `exports/payment-sdk-2.4.7/`（脚本打包）或 `bundle_core/build/outputs/aar/fissionsdk_v2-release-v2.4.7-monolithic.aar` |
 | 内嵌模块 | `fissionsdk_v2`（含 `pay` 门面）、`secora_wearable`、原有 `fissionsdk` 等 |
 | minSdk | 23 |
 
@@ -43,7 +61,7 @@ repositories {
 }
 
 dependencies {
-    implementation(name: 'fissionsdk_v2-release-v2.1.46', ext: 'aar')
+    implementation(name: 'fissionsdk_v2-release-v2.3.2', ext: 'aar')
     // 见第三节：支付依赖库
 }
 ```
@@ -154,19 +172,8 @@ pay.connectOverFissionBle(context, new FissionPayCallback<FissionPaySession>() {
 **与英飞凌钱包 UI 共存（demo 做法）：**
 
 1. 主页连接成功后，调用 `PayWalletHostBridge.prepareSharedSecoraChannel()` 注册 Host 协议  
-2. `Application.onCreate()` 中调用 `PayHostFssBridge.register()`，将 `:pay_wallet` 添卡流程与 Fission 主 BLE 的 `AT+FSS` 同步对接  
-3. 进入 `:pay_wallet` 的 `SplashActivity` → `MainActivity`（跳过 BLE 扫描与二次 GATT）  
-4. 退出钱包时 Host `MainActivity.onDestroy` **不要** `disconnectBle()`（v2.1.46 已修复）
-
-**英飞凌添卡 FSS 时序（手表协议要求，demo 已内置）：**
-
-| 时机 | AT 指令 | 说明 |
-| --- | --- | --- |
-| 用户点击「+」添卡 | `AT+FSS:62,1` | 准备添加英飞凌支付卡片；发送后延时 50ms 再进入原添卡流程 |
-| notify-provision 成功 | `AT+FSS:63,1` | 卡片添加成功 |
-| 添卡流程失败 | `AT+FSS:64,1` | 卡片添加失败 |
-
-宿主若自行实现开卡 UI（不引用 `:pay_wallet`），需在对应节点调用 `FissionSdkBleManage.getInstance().notifyInfineonPayAddCardStarting/Success/Failed()`，或通用方法 `syncFeatureSwitchState(f, s)`。
+2. 进入 `:pay_wallet` 的 `SplashActivity` → `MainActivity`（跳过 BLE 扫描与二次 GATT）  
+3. 退出钱包时 Host `MainActivity.onDestroy` **不要** `disconnectBle()`（v2.1.46 已修复）
 
 ---
 
@@ -216,22 +223,7 @@ pay.connectOverFissionBle(context, new FissionPayCallback<FissionPaySession>() {
 | `changeDevicePasscode` | 修改密码 |
 | `resetDeviceCvm` | 重置 CVM（通常需先删卡） |
 
-### 5.4 功能开关同步（FSS，主 BLE）
-
-通过 Fission 主链路向手表发送 `AT+FSS:f,s`（App → 设备）。英飞凌支付添卡相关编号：
-
-| 方法 | f | s | 时机 |
-| --- | --- | --- | --- |
-| `notifyInfineonPayAddCardStarting()` | 62 | 1 | 用户点击「+」开始添卡 |
-| `notifyInfineonPayAddCardSuccess()` | 63 | 1 | 发卡全流程成功（notify-provision 成功） |
-| `notifyInfineonPayAddCardFailed()` | 64 | 1 | 添卡失败 |
-| `syncFeatureSwitchState(f, s)` | 任意 | 任意 | 通用 FSS 同步 |
-
-常量见 `FissionConstant.FSS_TYPE_INFINEON_PAY_*` / `FissionEnum.SC_INFINEON_PAY_*`。
-
-**前提：** `FissionSdkBleManage` 主 BLE 已连接；未连接时调用静默忽略。
-
-### 5.5 错误码
+### 5.4 错误码
 
 | 常量 | 值 | 含义 |
 | --- | --- | --- |
@@ -297,7 +289,6 @@ pay.executeScript(session, deleteScriptJsonBytes,
 | 支付功能调试 | `PayTestActivity` | 纯设备侧：`FissionPayManage` 全 API 测试 |
 | 支付开卡/发卡 | `:pay_wallet` | 完整英飞凌流程；需 UAT 账号与 OAuth 配置 |
 | Host 桥接 | `PayWalletHostBridge` | 注册共享 SECORA 协议 |
-| FSS 桥接 | `PayHostFssBridge` | 注册 `PayHostFssSync` → `FissionSdkBleManage` 的 AT+FSS 62/63/64 |
 | 启动辅助 | `PayLaunchHelper` | 主页 → 钱包 / 调试页 |
 
 **运行要求：** 完整开卡 demo 需 **API 33+**；先在主页用 Fission SDK **连接手表**，再进入支付模块。
@@ -318,7 +309,7 @@ pay.executeScript(session, deleteScriptJsonBytes,
 
 1. 替换 aar 为 `fissionsdk_v2-release-v2.1.46.aar`（版本号高于 2026-03-07 交付的 v2.1.45）
 2. **无需改代码**（相对 v2.1.45，支付 API 为新增/兼容扩展；相对旧版非支付 SDK，原有 API 无破坏性变更）
-3. 若使用 Host + 钱包 UI：确认主页 `onDestroy` 不在 Host 拉起钱包时断开 BLE；`Application` 注册 `PayHostFssBridge` 以同步添卡 FSS
+3. 若使用 Host + 钱包 UI：确认主页 `onDestroy` 不在 Host 拉起钱包时断开 BLE
 4. 若遇 PPSE 失败：升级后 SDK 自动处理 GET STATUS `6700` 回退  
 
 详见 [SDK_CHANGELOG.md](./SDK_CHANGELOG.md)。

@@ -6,7 +6,7 @@ ext {
             minSdkVersion    : 26,
             targetSdkVersion : 36,
             versionCode      : 151,
-            versionName      : "2.1.46",
+            versionName      : "2.4.7",
     ]
 
 

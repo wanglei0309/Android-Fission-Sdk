@@ -5,7 +5,47 @@
 
 ---
 
-## v2.1.46（2026-08-27）
+## v2.4.7（2026-12-28）
+
+### 交付与文档
+
+| 类别 | 说明 |
+| --- | --- |
+| **分层打包** | `scripts/package-payment-sdk.ps1` → `exports/payment-sdk-2.4.7/`（`layered/` + `fission/`） |
+| **接入指引** | [docs/PAYMENT_SDK_LAYERED_INTEGRATION_ZH.md](./docs/PAYMENT_SDK_LAYERED_INTEGRATION_ZH.md) · [EN](./docs/PAYMENT_SDK_LAYERED_INTEGRATION_EN.md) |
+| **英飞凌二进制** | Wallet / NFC 沿用 `pay_wallet/libs` 中 **2.4.7** AAR；Wearable / BLE 由仓库源码编译 |
+| **应用层 V1.4** | `PIN:4`、弱 PIN、`0701.freeze`、恢复出厂清 PIN（见 `支付卡片应用层协议.md`） |
+
+### 兼容性
+
+与 v2.3.2 相同：**存量 Fission API 无破坏变更**；不接支付则无行为变化；支付仍门禁 **API 33+**。
+
+---
+
+## v2.3.2（2026-12-14）
+
+### 升级概要
+
+| 类别 | 说明 |
+| --- | --- |
+| **英飞凌 Wearable SDK** | 源码升至 **2.3.2**（`:secora_wearable`）；新增 **`:iwearable`** 模块（`IWearable` / `IAsyncProtocol`） |
+| **ODM 传输** | `RxBleSecoraProtocol` 实现 **`IOdmSharedLink`**（替代 `IHostSharedBleProtocol`）；`releaseSharedTransport()` 不断主 BLE |
+| **Wallet AAR** | Demo 使用 `secora-wallet-sdk2.3.2_PERF.aar` |
+| **独立 BLE** | `FissionPayManage.connect()` 改为基于 **`SecoraBleSDK` 2.3.2**（Wearable SDK 不再内置 `connectBLEDevice`） |
+| **CDCVM API** | 对齐英飞凌 2.3.x：`getCvmState`、`ensureDeviceOnboarded`、`setupPasscode`、`verifyPasscode`、`resetWearable` |
+| **版本号** | `config.gradle` / 交付 aar 文件名 **v2.3.2** |
+
+### 迁移提示
+
+- 将 `com.infineon.secora.wearable.protocolapi.IAsyncProtocol` 改为 `com.infineon.secora.iwearable.IAsyncProtocol` / `IWearable`。
+- `FissionPaySession.getProtocol()` 仍可用但已弃用，请用 **`getWearable()`**。
+- `resetDeviceCvm` 不再接收 `CdcvmCardDeletionHandler`；删卡须在宿主完成后调用。
+
+详见 [docs/INFINEON_SDK_2_3_2_UPGRADE.md](./docs/INFINEON_SDK_2_3_2_UPGRADE.md)。
+
+---
+
+## v2.1.46（2026-08-26）
 
 > 本版本号 **高于** 此前交付客户的 `v2.1.45`（2026-03-07），可直接作为升级包替换。
 
@@ -20,7 +60,6 @@
 | **CDCVM** | 设备侧支付密码：设置 / 校验 / 修改 / 重置，及 CVM 状态查询 |
 | **APDU 脚本** | `executeScript()` 执行发卡后端下发的开卡/删卡 JSON 脚本；内置 `assets/PPSE-*.json`、`CPLC-getdata.json`、`CASD-getdata.json` |
 | **Titan OEM 适配** | PPSE 流程对 Titan/Fission SE 增加 GET STATUS 失败回退：当 CRS GET STATUS 返回 `6700` 时，自动合成 BF0C 模板并继续第二阶段 |
-| **英飞凌添卡 FSS 同步** | `FissionSdkBleManage.syncFeatureSwitchState(f,s)` 及 `notifyInfineonPayAddCardStarting/Success/Failed()`：通过主 BLE 发送 `AT+FSS:62/63/64,1`，通知手表进入/完成/失败添卡状态（demo 中由 `:pay_wallet` + `PayHostFssBridge` 自动触发） |
 
 ### 修复
 
@@ -47,12 +86,7 @@
 gradlew :bundle_core:assembleRelease
 ```
 
-| 项目 | 值 |
-| --- | --- |
-| 产物路径 | `bundle_core/build/outputs/aar/fissionsdk_v2-release-v2.1.46.aar` |
-| 构建日期 | 2026-08-27 |
-| 文件大小 | 约 8.87 MB（9,300,124 字节） |
-| versionCode | 151 |
+产物：`bundle_core/build/outputs/aar/fissionsdk_v2-release-v2.1.46.aar`
 
 ---
 

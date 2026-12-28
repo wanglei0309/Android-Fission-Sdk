@@ -85,9 +85,9 @@ configurations.all {
 
 dependencies {
     // 发卡后端中间件，英飞凌只提供 aar（含卡号录入界面等资源，必须完整打包）
-    api(name: 'secora-wallet-sdk1.7.1', ext: 'aar')
+    api(name: 'secora-wallet-sdk2.4.7', ext: 'aar')
     // Doc 交付工程：设备侧 SDK 由宿主 app 提供 aar，此处仅 compileOnly 供编译
-    compileOnly(name: 'fissionsdk_v2-release-v2.1.46', ext: 'aar')
+    compileOnly(name: 'fissionsdk_v2-release-v2.4.7', ext: 'aar')
 
     // 版本比英飞凌原工程略低：他们用 AGP 8.13，本工程是 8.5.2，
     // 更高版本的 AndroidX 构件带有 minAgpVersion 元数据，会直接拒绝构建。
