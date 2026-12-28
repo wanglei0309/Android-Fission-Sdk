@@ -28,8 +28,7 @@ Wearable SDK 组 APDU
 
 手表展示、FSS 开关、`AT+ICP` / `AT+PIN`、大数据 `0701`/`0702` 等走 **Fission 主 BLE 命令通道**，由 `PayCardProtocol` + `PayHostFssSync` + 宿主 `PayHostFssBridge` 对接。详见：
 
-- `docs/LA66Pro_Pay_App_Handoff.md`
-- 协议增补 V1.2（微信交付包中的《支付卡片应用层协议》）
+- 应用层协议文档由 Linwear **另行交付**（本 Demo 仓库不包含协议全文）
 
 ## 推荐集成（LA66 / Titan）
 
@@ -40,8 +39,8 @@ Wearable SDK 组 APDU
 5. 进入 `pay_wallet` UI 时带 `PayExternalLaunch` extras；宿主模式下 `BluetoothStateManager.connectBleDevice` **禁止** `SecoraBleSDK` 二次 GATT，仅复用已注册的 `IOdmSharedLink`  
 6. 退出支付页：`releaseSharedTransport()`，主 BLE 保持  
 
-更细的 API 与 Gradle 模块说明见 `docs/PAYMENT_SDK_LAYERED_INTEGRATION_ZH.md`、`PAYMENT_INTEGRATION.md`、`docs/INFINEON_SDK_2_3_2_UPGRADE.md`。  
-分层 AAR 打包：`scripts/package-payment-sdk.ps1` → `exports/payment-sdk-2.4.7/`。
+更细的 API 与 Gradle 说明见 `docs/PAYMENT_SDK_LAYERED_INTEGRATION_ZH.md`、`PAYMENT_INTEGRATION.md`。  
+本 Demo 的 AAR 见 `sdk/payment-sdk-2.4.7/`。
 
 ## 仓库模块映射
 

@@ -5,7 +5,7 @@
 > **架构说明：** [docs/PAYMENT_WATCH_SDK_ARCHITECTURE.md](./docs/PAYMENT_WATCH_SDK_ARCHITECTURE.md) · [docs/INFINEON_SDK_2_3_2_UPGRADE.md](./docs/INFINEON_SDK_2_3_2_UPGRADE.md)  
 > **详细 API 参考（本文）：** [PAYMENT_INTEGRATION_EN.md](./PAYMENT_INTEGRATION_EN.md)  
 > **版本变更记录：** [SDK_CHANGELOG.md](./SDK_CHANGELOG.md)  
-> **打包命令：** `.\scripts\package-payment-sdk.ps1` → `exports/payment-sdk-2.4.7/`
+> **本 Demo 产物：** `sdk/payment-sdk-2.4.7/`（仅 AAR/JAR，无 SDK 源码与协议全文）
 
 ## 分层架构（与英飞凌 Architecture Overview 对齐）
 
@@ -21,7 +21,7 @@
 
 英飞凌自带 `secora-ble-sdk` 仅用于 **独立** `FissionPayManage.connect()`；Titan / LA66 推荐 **`connectOverFissionBle()`**。
 
-手表卡包 UI 同步仍走裂变应用层协议（`AT+FSS` / `AT+PIN` / `AT+ICP` / `0701–0703`，见 `支付卡片应用层协议.md`），不属于 iWearable 范畴。
+手表卡包 UI 同步仍走裂变应用层协议（`AT+FSS` / `AT+PIN` / `AT+ICP` / `0701–0703`），**不属于 iWearable 范畴**；协议说明另行向 Linwear 索取，**不在本 Demo 仓库**。
 
 本文面向已经在用 `fissionsdk_v2` 的存量客户，说明如何启用手表支付能力、与 Fission 主 BLE 共存，以及升级时需要注意的约束。
 
@@ -49,7 +49,7 @@ gradlew :bundle_core:assembleRelease
 
 | 项目 | 值 |
 | --- | --- |
-| 产物路径 | `exports/payment-sdk-2.4.7/`（脚本打包）或 `bundle_core/build/outputs/aar/fissionsdk_v2-release-v2.4.7-monolithic.aar` |
+| 产物路径 | 本仓库 `sdk/payment-sdk-2.4.7/`；Demo 引用 `app/libs/fissionsdk_v2-release-v2.4.7.aar` |
 | 内嵌模块 | `fissionsdk_v2`（含 `pay` 门面）、`secora_wearable`、原有 `fissionsdk` 等 |
 | minSdk | 23 |
 

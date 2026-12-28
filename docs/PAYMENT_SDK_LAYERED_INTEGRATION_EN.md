@@ -1,9 +1,9 @@
 # Payment Watch SDK — Layered Integration (Payment Add-On)
 
 > **Release:** 2.4.7 (aligned with Infineon *Payment Watch SDK Architecture Overview*)  
-> **Artifacts:** `exports/payment-sdk-2.4.7/` (`scripts/package-payment-sdk.ps1`)  
+> **Artifacts:** [`sdk/payment-sdk-2.4.7/`](../sdk/payment-sdk-2.4.7/) in this demo repo (binaries only)  
 > **Architecture:** [PAYMENT_WATCH_SDK_ARCHITECTURE.md](./PAYMENT_WATCH_SDK_ARCHITECTURE.md)  
-> **Watch app-layer protocol:** `支付卡片应用层协议.md` (**V1.4**)
+> **Watch app-layer protocol:** **Not shipped in this repo**; request the latest spec from Linwear for integration tests
 
 This guide covers **adding payment** to an app that already uses **Fission SDK**. Existing non-payment APIs and **`minSdk 23`** stay unchanged.
 
@@ -116,7 +116,7 @@ Send APIs on `FissionSdkBleManage`:
 - `sendPayCardTxn` — `0703` transactions  
 - `sendPayCardClear()` — clear watch catalog  
 
-Reference wiring: `PayCardProtocol`, `PayHostFssBridge` in the demo app.
+Host app implements encoding; this demo shows sample bridging in `PayHostFssBridge` under `app/` (not SDK source).
 
 **V1.4 add-ons (LA66Pro):** `AT+PIN:4`, weak PIN rules, `0701.freeze`, no `PIN:1` after factory reset. Details in the Chinese protocol doc (V1.4).
 
@@ -132,13 +132,9 @@ Reference wiring: `PayCardProtocol`, `PayHostFssBridge` in the demo app.
 
 ---
 
-## 7. Build bundle
+## 7. Artifact layout
 
-```powershell
-.\scripts\package-payment-sdk.ps1
-```
-
-See `exports/payment-sdk-2.4.7/README.txt` for the file list.
+See `sdk/payment-sdk-2.4.7/README.txt` in this demo project.
 
 Verify payment in aar: `FissionPayManage.class`, `com/infineon/secora/wearable`, `assets/PPSE-01.json` inside `classes.jar`.
 

@@ -1,9 +1,9 @@
 # Payment Watch SDK 分层接入指引（新增支付能力）
 
 > **版本：** 2.4.7（与英飞凌 *Payment Watch SDK Architecture Overview* 分层一致）  
-> **产物目录：** `exports/payment-sdk-2.4.7/`（运行 `scripts/package-payment-sdk.ps1` 生成）  
-> **完整架构说明：** [PAYMENT_WATCH_SDK_ARCHITECTURE.md](./PAYMENT_WATCH_SDK_ARCHITECTURE.md)  
-> **应用层协议（手表 UI）：** 仓库根目录 `支付卡片应用层协议.md`（当前 **V1.4**）
+> **产物目录：** 本 Demo 仓库 [`sdk/payment-sdk-2.4.7/`](../sdk/payment-sdk-2.4.7/)（仅二进制，无 SDK 源码）  
+> **架构说明：** [PAYMENT_WATCH_SDK_ARCHITECTURE.md](./PAYMENT_WATCH_SDK_ARCHITECTURE.md)  
+> **应用层协议（手表 UI）：** **不在本仓库**；联调时向 Linwear 索取《支付卡片应用层协议》最新版（如 LA66Pro V1.4）
 
 本文只说明**在已集成 Fission SDK 的宿主 App 上新增支付能力**所需步骤。未接入支付的代码路径、API 签名与 `minSdk 23` **保持不变**。
 
@@ -173,7 +173,7 @@ FissionSdkBleManage.getInstance().addCmdResultListener(new FissionBigDataCmdResu
 | `sendPayCardClear()` | 清卡表大数据 |
 | 已有 `sendFss(...)` / ICP | `AT+FSS`、`AT+ICP` |
 
-业务编解码与 SE 联动见 **`PayCardProtocol` + `PayHostFssBridge`**（demo：`app` 模块）。
+应用层编解码与 SE 联动由宿主实现；本 Demo 在 `app` 模块提供 **`PayHostFssBridge`** 等**示例桥接**（非协议/SDK 源码交付物）。
 
 ### 5.3 LA66Pro / V1.4 增量（相对 V1.2）
 
@@ -197,13 +197,9 @@ FissionSdkBleManage.getInstance().addCmdResultListener(new FissionBigDataCmdResu
 
 ---
 
-## 7. 打包与校验
+## 7. 产物校验
 
-```powershell
-.\scripts\package-payment-sdk.ps1
-```
-
-产物清单见 `exports/payment-sdk-2.4.7/README.txt`。
+本 Demo 已附带 `sdk/payment-sdk-2.4.7/`。清单见其中 `README.txt`。
 
 **校验单体 aar 含支付模块：** 解压 `classes.jar`，应存在 `com/fission/wear/sdk/v2/pay/FissionPayManage` 与 `com/infineon/secora/wearable`，以及 `assets/PPSE-01.json`。
 
