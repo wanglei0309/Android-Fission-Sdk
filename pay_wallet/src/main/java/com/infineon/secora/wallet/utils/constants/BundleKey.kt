@@ -18,6 +18,7 @@ object BundleKey {
     const val PAN_SUFFIX = "PAN_SUFFIX"
     const val CARD_NICK_NAME = "CARD_NICK_NAME"
     const val CUSTOM_URL = "CUSTOM_URL"
+    const val BANK_NAME = "BANK_NAME"
     const val CONTACT_NUMBER = "CONTACT_NUMBER"
     const val PRIVACY_POLICY_URL = "PRIVACY_POLICY_URL"
     const val CONTACT_WEBSITE = "CONTACT_WEBSITE"
@@ -45,4 +46,9 @@ object BundleKey {
     const val VERIFICATION_CODE = "verificationCode"
     const val SD_SCRIPT = "SD_SCRIPT"
     const val OPERATION_TYPE = "operationType"
+    const val SELECTED_TAB = "SELECTED_TAB"
+    const val NAVIGATED_FROM_AVAILABLE_DEVICE = "navigatedFromAvailableDevice"
+
+    /** Set on the wallet PIN screen when it locks the wallet again after the app was in the background. */
+    const val WALLET_RELOCK = "walletRelock"
 }

@@ -2,6 +2,10 @@
 //
 // SPDX-License-Identifier: MIT
 
+/**
+ * Description: HostWalletDatabase.kt defines the app-owned Room database of the host wallet, with entities and DAOs
+ * for cached card rows, card images and user nicknames, and the HostCardCache object that reads and writes them.
+ **/
 package com.infineon.secora.wallet.data.local.hostdb
 
 import android.content.Context
@@ -22,7 +26,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.google.gson.Gson
 import com.infineon.secora.wallet.client.data.models.card.common.CardDetails
 import com.infineon.secora.wallet.client.data.models.common.CardList
-import com.infineon.secora.wallet.client.data.models.common.GetProvisionCardResponse
+import com.infineon.secora.wallet.client.data.models.common.FetchProvisionedCardsResponse
 import com.infineon.secora.wallet.data.local.StorageRepository
 import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import java.io.File
@@ -97,27 +101,68 @@ interface HostWalletCardDao {
 
 @Dao
 interface HostWalletCardImageDao {
+    /**
+     * Returns the cached card image row for a digitization reference.
+     *
+     * @param ref Digitization reference number of the card.
+     * @return The image row, or null if none exists.
+     */
     @Query("SELECT * FROM host_wallet_card_images WHERE digitizationRef = :ref LIMIT 1")
     fun getByDigitizationRef(ref: String): HostWalletCardImageEntity?
 
+    /**
+     * Returns the cached card image row for an asset ID.
+     *
+     * @param assetId Asset ID of the card image.
+     * @return The image row, or null if none exists.
+     */
     @Query("SELECT * FROM host_wallet_card_images WHERE assetId = :assetId LIMIT 1")
     fun getByAssetId(assetId: String): HostWalletCardImageEntity?
 
+    /**
+     * Deletes the card image row for a digitization reference.
+     *
+     * @param ref Digitization reference number of the card.
+     */
     @Query("DELETE FROM host_wallet_card_images WHERE digitizationRef = :ref")
     fun deleteByDigitizationRef(ref: String)
 
+    /**
+     * Deletes all card image rows of one payment app instance.
+     *
+     * @param pid Payment app instance ID.
+     */
     @Query("DELETE FROM host_wallet_card_images WHERE paymentAppInstanceId = :pid")
     fun deleteByPaymentApp(pid: String)
 
+    /**
+     * Lists the cached card image rows of one payment app instance.
+     *
+     * @param pid Payment app instance ID.
+     * @return The image rows of that payment app instance.
+     */
     @Query("SELECT * FROM host_wallet_card_images WHERE paymentAppInstanceId = :pid")
     fun listByPaymentApp(pid: String): List<HostWalletCardImageEntity>
 
+    /**
+     * Lists all cached card image rows.
+     *
+     * @return All cached card image rows.
+     */
     @Query("SELECT * FROM host_wallet_card_images")
     fun listAll(): List<HostWalletCardImageEntity>
 
+    /**
+     * Deletes all cached card image rows.
+     */
     @Query("DELETE FROM host_wallet_card_images")
     fun deleteAll()
 
+    /**
+     * Inserts or replaces one card image row.
+     *
+     * @param entity Image row to store.
+     */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun upsert(entity: HostWalletCardImageEntity)
 }
@@ -184,6 +229,9 @@ abstract class AppWalletDatabase : RoomDatabase() {
         @Volatile
         private var instance: AppWalletDatabase? = null
 
+        /** File name of the database. */
+        private const val DATABASE_NAME = "secora_host_wallet.db"
+
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
@@ -244,7 +292,9 @@ abstract class AppWalletDatabase : RoomDatabase() {
         }
 
         /**
-         * Returns the singleton app-owned wallet Room database instance.
+         * Returns the singleton app-owned wallet Room database instance, encrypted with SQLCipher
+         * ([DatabaseEncryption]). The first call converts a database stored unencrypted by an earlier release.
+         * Queries must not run on the main thread.
          *
          * @param context The application or activity context.
          * @return Singleton [AppWalletDatabase] instance.
@@ -252,15 +302,15 @@ abstract class AppWalletDatabase : RoomDatabase() {
         fun get(context: Context): AppWalletDatabase {
             synchronized(this) {
                 if (instance == null) {
-                    instance = Room.databaseBuilder(
+                    val builder = Room.databaseBuilder(
                         context.applicationContext,
                         AppWalletDatabase::class.java,
-                        "secora_host_wallet.db"
+                        DATABASE_NAME
                     )
                         .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                         .fallbackToDestructiveMigration()
-                        .allowMainThreadQueries()
-                        .build()
+                    DatabaseEncryption.openHelperFactory(context, DATABASE_NAME)?.let { builder.openHelperFactory(it) }
+                    instance = builder.build()
                 }
             }
             return instance!!
@@ -298,17 +348,39 @@ object HostCardCache {
      */
     private fun normalizeDpan(value: String?): String = value?.trim().orEmpty()
 
+    /**
+     * Returns the directory that holds the card image files, creating it if it does not exist.
+     *
+     * @param context Context used to locate the app cache directory.
+     * @return The image cache directory.
+     */
     private fun imageCacheDir(context: Context): File {
         val dir = File(context.cacheDir, IMAGE_CACHE_DIR)
         if (!dir.exists()) dir.mkdirs()
         return dir
     }
 
+    /**
+     * Returns the image file for a digitization reference, with characters other than letters, digits, '.', '_'
+     * and '-' in the name replaced by '_'.
+     *
+     * @param context Context used to locate the app cache directory.
+     * @param ref Digitization reference number of the card.
+     * @return The file for that card image.
+     */
     private fun imageFileForRef(context: Context, ref: String): File {
         val safeRef = ref.replace(Regex("[^A-Za-z0-9._-]"), "_")
         return File(imageCacheDir(context), "$safeRef.b64")
     }
 
+    /**
+     * Writes the image payload to the card's image file.
+     *
+     * @param context Context used to locate the image cache directory.
+     * @param ref Digitization reference number of the card.
+     * @param image Image payload to write.
+     * @return The absolute path of the written file, or null if writing fails.
+     */
     private fun persistImageToFile(context: Context, ref: String, image: String): String? {
         return try {
             val file = imageFileForRef(context, ref)
@@ -320,6 +392,12 @@ object HostCardCache {
         }
     }
 
+    /**
+     * Reads the image payload from a file.
+     *
+     * @param path Path of the image file; may be null.
+     * @return The file content, or null if the path is blank, the file does not exist or reading fails.
+     */
     private fun readImageFromPath(path: String?): String? {
         if (path.isNullOrBlank()) return null
         return try {
@@ -330,6 +408,11 @@ object HostCardCache {
         }
     }
 
+    /**
+     * Deletes the image file at the given path if it exists. A blank path is ignored and a failure is only logged.
+     *
+     * @param path Path of the image file; may be null.
+     */
     private fun deleteImageFile(path: String?) {
         if (path.isNullOrBlank()) return
         try {
@@ -342,6 +425,12 @@ object HostCardCache {
         }
     }
 
+    /**
+     * Deletes the image file of a digitization reference if it exists. A failure is only logged.
+     *
+     * @param context Context used to locate the image cache directory.
+     * @param ref Digitization reference number of the card.
+     */
     private fun deleteImageFileByRef(context: Context, ref: String) {
         try {
             val fileDeleted = imageFileForRef(context, ref).takeIf { it.exists() }?.delete()
@@ -353,6 +442,13 @@ object HostCardCache {
         }
     }
 
+    /**
+     * Returns the image payload of a row: the content of the file when the stored value is a file path, otherwise
+     * the stored value itself (older rows hold inline base64).
+     *
+     * @param entity Image row to resolve.
+     * @return The image payload, or null if the referenced file cannot be read.
+     */
     private fun hydrateImagePayload(entity: HostWalletCardImageEntity): String? {
         val value = entity.cardImage
         // v6 stores file paths; older values may contain inline base64.
@@ -362,6 +458,19 @@ object HostCardCache {
         return value
     }
 
+    /**
+     * Writes the image to a file and stores or replaces the image row that points to it. Nothing is stored if the
+     * reference or the image is blank, or if the file cannot be written. The previous image file is deleted when
+     * its path differs, and a warning is logged for large payloads.
+     *
+     * @param context Context used to access the database and the image cache.
+     * @param ref Digitization reference number of the card.
+     * @param paymentAppInstanceId Payment app instance ID of the card; may be null.
+     * @param assetId Asset ID of the card image; may be null.
+     * @param image Image payload to store.
+     * @param height Image height; may be null.
+     * @param width Image width; may be null.
+     */
     private fun upsertCardImage(
         context: Context,
         ref: String,
@@ -436,17 +545,34 @@ object HostCardCache {
     }
 
     /**
+     * Saves the nickname a card arrives with when no user nickname is stored for its digitization reference yet,
+     * so that [applyStoredUserNickname] finds it on the next read.
+     *
+     * @param context Context used to access the nickname table.
+     * @param ref Digitization reference of the card.
+     * @param nickname Nickname the card arrived with, if any.
+     */
+    private fun saveNicknameIfMissing(context: Context, ref: String, nickname: String?) {
+        val nick = nickname?.trim().orEmpty()
+        if (nick.isEmpty()) return
+        if (userNicknameDao(context).getByRef(ref)?.nickname?.trim().orEmpty().isNotEmpty()) return
+        setUserNicknameForDigitizationRef(context, ref, nick)
+    }
+
+    /**
      * Applies persisted user nickname overrides to a card model.
      *
      * @param context Context used to read nickname tables.
      * @param card Card to enrich with user-entered nickname.
-     * @return Updated card when a stored nickname exists; otherwise the original card.
+     * @return Updated card when a stored nickname exists; otherwise the original card. Only reads, nothing is saved.
      */
     private fun applyStoredUserNickname(context: Context, card: CardDetails): CardDetails {
         val ref = card.digitizationReferenceNumber?.trim().orEmpty()
         if (ref.isNotEmpty()) {
             val byRef = userNicknameDao(context).getByRef(ref)?.nickname?.trim().orEmpty()
             if (byRef.isNotEmpty()) return card.copy(cardNickname = byRef)
+            // No user nickname stored: keep the one the card arrived with (it is saved when the card is cached).
+            if (!card.cardNickname.isNullOrBlank()) return card
         }
         return card.copy(cardNickname = "")
     }
@@ -480,6 +606,7 @@ object HostCardCache {
                 }
                 next
             } ?: c
+            saveNicknameIfMissing(context, ref, merged.cardNickname)
             val withUserNick = applyStoredUserNickname(context, merged)
             val image = withUserNick.cardImage.orEmpty()
             if (image.isNotEmpty()) {
@@ -512,7 +639,7 @@ object HostCardCache {
      * @param paymentAppId Payment app instance ID.
      * @param response Provision API response containing card list.
      */
-    fun saveProvisionResponse(context: Context, paymentAppId: String, response: GetProvisionCardResponse?) {
+    fun saveProvisionResponse(context: Context, paymentAppId: String, response: FetchProvisionedCardsResponse?) {
         val list = response?.cardList.orEmpty()
         if (list.isEmpty()) {
             deleteUserNicknamesForPaymentApp(context, paymentAppId)

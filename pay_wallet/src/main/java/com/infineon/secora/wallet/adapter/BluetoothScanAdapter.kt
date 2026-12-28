@@ -151,6 +151,7 @@ class BluetoothScanAdapter(
         }
     }
 
+    /** Returns the empty-state view type when there are no devices, otherwise the device view type. */
     override fun getItemViewType(position: Int): Int {
         return if (devices.isEmpty()) VIEW_TYPE_EMPTY_STATE else VIEW_TYPE_DEVICE
     }
@@ -169,5 +170,6 @@ class BluetoothScanAdapter(
         }
     }
 
+    /** Returns the number of devices, or `1` for the empty-state row when there are none. */
     override fun getItemCount(): Int = if (devices.isEmpty()) 1 else devices.size
 }

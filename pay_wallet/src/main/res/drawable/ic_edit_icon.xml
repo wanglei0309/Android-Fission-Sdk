@@ -1,0 +1,17 @@
+<!--
+  SPDX-FileCopyrightText: 2026 Infineon Technologies AG
+
+  SPDX-License-Identifier: MIT
+
+  Description: ic_edit_icon.xml defines the small edit vector icon (16dp).
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp"
+    android:height="16dp"
+    android:viewportWidth="16"
+    android:viewportHeight="16">
+  <path
+      android:pathData="M12,0.293L15.707,4L13,6.707L9.293,3L12,0.293ZM10.707,3L13,5.293L14.293,4L12,1.707L10.707,3ZM9.207,4.5L2.452,11.256L1.687,14.313L4.745,13.549L11.5,6.793L12.207,7.5L5.256,14.452L0.313,15.687L1.549,10.745L8.5,3.793L9.207,4.5Z"
+      android:fillColor="#0A8276"
+      android:fillType="evenOdd"/>
+</vector>

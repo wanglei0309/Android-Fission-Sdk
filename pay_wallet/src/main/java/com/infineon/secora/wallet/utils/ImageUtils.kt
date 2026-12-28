@@ -14,6 +14,12 @@ import java.io.ByteArrayOutputStream
 
 object ImageUtils {
 
+    /**
+     * Decodes a Base64 encoded image string into a bitmap.
+     *
+     * @param base64Image Base64 encoded image data.
+     * @return The decoded [Bitmap].
+     */
     fun base64ToBitmap(base64Image: String): Bitmap {
         val bDecode = Base64.decode(base64Image, Base64.DEFAULT);
         return BitmapFactory.decodeByteArray(
@@ -23,6 +29,12 @@ object ImageUtils {
         );
     }
 
+    /**
+     * Encodes a bitmap as a Base64 string.
+     *
+     * @param bitmap Bitmap to encode.
+     * @return The Base64 string of the bitmap compressed as PNG at quality 100.
+     */
     fun bitmapToBase64(bitmap: Bitmap): String {
         val outputStream = ByteArrayOutputStream()
         bitmap.compress(

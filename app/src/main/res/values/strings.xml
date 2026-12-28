@@ -333,4 +333,10 @@
     <string name="pay_secora_channel_preparing">Establishing SECORA channel…</string>
     <string name="pay_secora_channel_failed">Failed to establish SECORA channel: %1$s</string>
 
+    <!-- OTA upgrade -->
+    <string name="ota_file_path_label">File path:</string>
+    <string name="ota_start_firmware">Start (firmware)</string>
+    <string name="ota_start_dial">Start (watch face)</string>
+    <string name="ota_repeat_firmware">Repeat firmware upgrade (40s delay)</string>
+
 </resources>

@@ -73,6 +73,23 @@ object OIDCFLowHelper {
      * @param idToken JWT ID token returned by the authentication provider.
      * @return User email address if successfully extracted; otherwise an empty string.
      */
+    /**
+     * Reads a single JWT payload claim without validating the signature (debug / correlation only).
+     */
+    fun peekJwtClaim(idToken: String, claim: String): String? {
+        return try {
+            val payload = idToken.split(".").getOrNull(1) ?: return null
+            val decodedBytes = android.util.Base64.decode(
+                payload,
+                android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP
+            )
+            JSONObject(String(decodedBytes, Charsets.UTF_8)).optString(claim).takeIf { it.isNotEmpty() }
+        } catch (e: Exception) {
+            logger.debug("peekJwtClaim($claim) failed: ${e.message}")
+            null
+        }
+    }
+
     fun extractAccountDetails(
         idToken: String
     ): String {
@@ -200,9 +217,8 @@ object OIDCFLowHelper {
      * @return True if the email address is valid.
      */
     private fun isValidEmail(email: String): Boolean {
-        val isValid = android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()
-
-        return isValid
+        val regex = Regex("^[a-zA-Z0-9][a-zA-Z0-9._+-]*[a-zA-Z0-9]@[a-zA-Z0-9-]+(\\.[a-zA-Z0-9-]+)*\\.[a-zA-Z]{2,}\$")
+        return regex.matches(email.trim())
     }
 
     /**

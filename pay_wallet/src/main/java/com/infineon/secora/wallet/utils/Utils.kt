@@ -41,6 +41,7 @@ object Utils {
             putString(BundleKey.CONTACT_WEBSITE, card.contactWebsite)
             putString(BundleKey.TERMS_AND_CONDITIONS_URL, card.termsAndConditionsURL)
             putString(BundleKey.CONTACT_EMAIL, card.contactEmail)
+            putString(BundleKey.BANK_NAME, card.bankName)
             putString(BundleKey.ASSET_ID, card.cardAssetId)
             putString(BundleKey.EXP_DATE_PRINTED_IND, card.expDatePrintedInd)
             putString(BundleKey.CARD_EXP_DATE, card.cardExpiry)

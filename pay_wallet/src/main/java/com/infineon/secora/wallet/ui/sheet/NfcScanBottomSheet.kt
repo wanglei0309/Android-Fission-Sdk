@@ -7,7 +7,6 @@
  **/
 package com.infineon.secora.wallet.ui.sheet
 
-import android.content.DialogInterface
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -25,6 +24,14 @@ class NfcScanBottomSheet : BottomSheetDialogFragment() {
     var isProgrammaticDismiss = false
     var onCancelClick: (() -> Unit)? = null
 
+    /**
+     * Inflates the NFC scan bottom sheet layout and keeps its view binding.
+     *
+     * @param inflater The layout inflater used to inflate views in this fragment.
+     * @param container The parent view that the fragment's UI should attach to.
+     * @param savedInstanceState The saved instance state, if available.
+     * @return The root view of the sheet.
+     */
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
@@ -34,6 +41,7 @@ class NfcScanBottomSheet : BottomSheetDialogFragment() {
         return binding.root
     }
 
+    /** Wires the cancel button to invoke [onCancelClick] and dismiss the sheet. */
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
 
         binding.btnCancel.setOnClickListener {
@@ -42,15 +50,16 @@ class NfcScanBottomSheet : BottomSheetDialogFragment() {
         }
     }
 
+    /** Clears the view binding to avoid leaking the destroyed view. */
     override fun onDestroyView() {
         super.onDestroyView()
         _binding = null
     }
 
-    override fun onDismiss(dialog: DialogInterface) {
-        super.onDismiss(dialog)
-    }
-
+    /**
+     * Applies screen-capture protection to the sheet window and styles the bottom sheet with side margins
+     * and a transparent background.
+     */
     override fun onStart() {
         super.onStart()
         dialog?.window?.let { ScreenCaptureProtection.applyToWindow(it) }

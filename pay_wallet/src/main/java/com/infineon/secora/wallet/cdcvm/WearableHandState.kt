@@ -2,6 +2,10 @@
 //
 // SPDX-License-Identifier: MIT
 
+/**
+ * Description: WearableHandState.kt holds the resolved hand-icon state for the wearable that currently has the BLE
+ * connection. The device-list poller writes it and the device adapter reads it when binding each row.
+ **/
 package com.infineon.secora.wallet.cdcvm
 
 /**

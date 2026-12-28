@@ -111,24 +111,36 @@
             app:layout_constraintTop_toTopOf="parent"
             app:layout_constraintStart_toStartOf="parent">
 
+            <androidx.appcompat.widget.AppCompatImageView
+                android:id="@+id/iv_login"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:contentDescription="@null"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintEnd_toEndOf="parent"
+                android:src="@drawable/infineon_logo"
+                app:layout_constraintTop_toTopOf="parent"/>
 
             <androidx.appcompat.widget.AppCompatTextView
-                android:id="@+id/tv_title"
+                android:id="@+id/tv_logo"
                 style="@style/TextStyle600"
-                android:text="@string/login"
-                android:textSize="@dimen/sp36"
+                android:text="@string/text_secora_wallet"
+                android:textSize="@dimen/sp18"
+                android:layout_marginTop="@dimen/dp10"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toTopOf="parent" />
+                app:layout_constraintTop_toBottomOf="@+id/iv_login"/>
+
 
             <androidx.appcompat.widget.AppCompatTextView
                 android:id="@+id/tvEmail"
                 style="@style/TextStyle400"
                 android:layout_width="wrap_content"
-                android:text="@string/e_mail"
+                android:text="@string/login_email_required"
                 android:textSize="@dimen/sp18"
+                android:layout_marginTop="@dimen/dp33"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@id/tv_title" />
+                app:layout_constraintTop_toBottomOf="@id/tv_logo" />
 
             <androidx.appcompat.widget.AppCompatEditText
                 android:id="@+id/etUsername"
@@ -152,7 +164,7 @@
                 style="@style/TextStyle400"
                 android:layout_width="wrap_content"
                 android:layout_marginTop="@dimen/dp10"
-                android:text="@string/password"
+                android:text="@string/login_password_required"
                 android:textSize="@dimen/sp18"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toBottomOf="@+id/etUsername" />
@@ -165,6 +177,8 @@
                 android:layout_marginTop="@dimen/dp10"
                 android:background="@drawable/border_grey_white_bg"
                 android:hint="@string/place_holder_password"
+                android:drawableStart="@drawable/pass_lock"
+                android:drawablePadding="@dimen/dp10"
                 android:inputType="textPassword"
                 android:importantForAutofill="no"
                 android:paddingStart="@dimen/dp10"
@@ -182,14 +196,15 @@
                 app:layout_constraintBottom_toBottomOf="@id/etPassword"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintTop_toTopOf="@id/etPassword"
-                app:srcCompat="@drawable/eye_slash" />
+                app:srcCompat="@drawable/eye_open" />
 
             <androidx.appcompat.widget.AppCompatTextView
                 android:id="@+id/tvForgotPassword"
                 style="@style/TextStyle18GreenRegular"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/dp15"
+                android:layout_marginTop="@dimen/dp6"
+                android:fontFamily="@font/sans3_semi_bold"
                 android:text="@string/tv_login_forgot_password"
                 android:textColor="@color/colorPrimaryFxd"
                 android:textSize="@dimen/sp18"
@@ -200,8 +215,9 @@
                 android:id="@+id/btnLogin"
                 style="@style/AppButton.CustomButton"
                 android:layout_marginTop="@dimen/dp15"
-                android:text="@string/login"
+                android:text="@string/btn_login"
                 android:textSize="@dimen/sp16"
+                android:background="@color/colorPrimaryFxd"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toBottomOf="@+id/tvForgotPassword" />
 
@@ -285,8 +301,9 @@
 
             <androidx.constraintlayout.widget.ConstraintLayout
                 android:id="@+id/layoutRegisterOption"
-                android:layout_width="wrap_content"
+                android:layout_width="@dimen/dp0"
                 android:layout_height="wrap_content"
+                android:paddingStart="@dimen/dp10"
                 android:layout_marginTop="@dimen/dp15"
                 app:layout_constraintTop_toBottomOf="@id/btnMicrosoftLogin"
                 app:layout_constraintStart_toStartOf="parent"
@@ -297,8 +314,9 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/tv_no_account"
-                    android:textColor="@color/bt_color_application_main_disabled"
-                    android:textSize="@dimen/sp18"
+                    android:textColor="@color/light_black"
+                    android:textSize="@dimen/sp16"
+                    android:fontFamily="@font/sans3_semi_bold"
                     app:layout_constraintStart_toStartOf="parent"
                     app:layout_constraintTop_toTopOf="parent" />
 
@@ -308,7 +326,7 @@
                     android:layout_height="wrap_content"
                     android:text="@string/tv_register"
                     android:textColor="@color/colorPrimaryFxd"
-                    android:textSize="@dimen/sp18"
+                    android:textSize="@dimen/sp16"
                     android:layout_marginStart="@dimen/dp5"
                     app:layout_constraintStart_toEndOf="@id/tvNoAccount"
                     app:layout_constraintBaseline_toBaselineOf="@id/tvNoAccount" />

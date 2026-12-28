@@ -2,51 +2,58 @@
 //
 // SPDX-License-Identifier: MIT
 
+/**
+ * Description: WearableStatusChips.kt renders the shared on-body and payment status chips from a WearableStatus on
+ * the card list, device detail and wearable settings screens.
+ **/
 package com.infineon.secora.wallet.cdcvm
 
 import android.content.res.ColorStateList
 import android.view.View
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
+import androidx.core.widget.ImageViewCompat
 import com.infineon.secora.wallet.R
 import com.infineon.secora.wallet.databinding.ViewWearableStatusChipsBinding
 
 /**
- * Renders the shared Bluetooth / on-body / payment status pills from a [WearableStatus].
+ * Renders the shared on-body and payment status tabs from a [WearableStatus].
  *
  * Wrap the include's binding once (`WearableStatusChips(binding.statusChips)`) and call [render] for
- * every [WearableStatus] the monitor produces. Each pill shows its active (teal) or inactive (grey)
- * pill background, text colour and dot tint from the state:
- * - Bluetooth: fixed label "Bluetooth conn."; active while connected.
- * - Body: "On body" (active) / "Off body" (inactive; unknown shows Off body).
- * - Payment: "Payment unlocked" (active) / "Payment locked" (inactive).
+ * every [WearableStatus] the monitor produces.
+ * - Body: "On body" (when connected & on body) / "Off body" (when disconnected / BLE off / off body).
+ * - Payment: "Payment unlocked" (when connected & verified) / "Payment locked" (when locked / not verified).
  */
 class WearableStatusChips(private val binding: ViewWearableStatusChipsBinding) {
 
-    /** Applies [status] to the three pills. */
+    /** Applies [status] to the status chips. */
     fun render(status: WearableStatus) {
-        setChip(
-            binding.tvChipBluetooth,
-            active = status.connected,
-            labelRes = R.string.wearable_chip_bluetooth_connected
-        )
-
-        val onBody = status.presence == BodyPresenceTracker.Presence.ON_BODY
-        setChip(
-            binding.tvChipBody,
+        val onBody = status.connected && status.presence == BodyPresenceTracker.Presence.ON_BODY
+        setTab(
+            chipLayout = binding.layoutChipBody,
+            iconView = binding.imgChipBody,
+            textView = binding.tvChipBody,
             active = onBody,
-            labelRes = if (onBody) R.string.wearable_chip_body_on else R.string.wearable_chip_body_off
+            labelRes = if (onBody) R.string.wearable_chip_body_on else R.string.wearable_chip_body_off,
+            iconRes = R.drawable.ic_wearable_chip,
+            activeColorRes = R.color.light_black
         )
 
-        setChip(
-            binding.tvChipPayment,
-            active = status.verified,
-            labelRes = if (status.verified) {
+        val unlocked = status.connected && status.verified
+        setTab(
+            chipLayout = binding.layoutChipPayment,
+            iconView = binding.imgChipPayment,
+            textView = binding.tvChipPayment,
+            active = unlocked,
+            labelRes = if (unlocked) {
                 R.string.wearable_chip_payment_unlocked
             } else {
                 R.string.wearable_chip_payment_locked
-            }
+            },
+            iconRes = if (unlocked) R.drawable.ic_wearable_lock_open else R.drawable.ic_wearable_lock_closed,
+            activeColorRes = R.color.light_black
         )
     }
 
@@ -55,17 +62,37 @@ class WearableStatusChips(private val binding: ViewWearableStatusChipsBinding) {
         binding.root.isVisible = visible
     }
 
-    /** The pill row root, e.g. to attach a tap-to-connect listener. */
+    /** The status row root. */
     val root: View get() = binding.root
 
-    private fun setChip(chip: TextView, active: Boolean, labelRes: Int) {
-        chip.setText(labelRes)
-        chip.setBackgroundResource(if (active) R.drawable.status_acti else R.drawable.status_inacti)
+    /**
+     * Styles one status chip: label, icon and colour for the active or inactive state.
+     *
+     * @param chipLayout Chip container (background is cleared).
+     * @param iconView ImageView showing the chip icon.
+     * @param textView TextView showing the chip label.
+     * @param active Whether the chip is in its active state.
+     * @param labelRes String resource for the label.
+     * @param iconRes Drawable resource for the icon.
+     * @param activeColorRes Colour used for text and icon when [active] is true.
+     */
+    private fun setTab(
+        chipLayout: View,
+        iconView: ImageView,
+        textView: TextView,
+        active: Boolean,
+        labelRes: Int,
+        iconRes: Int,
+        activeColorRes: Int = R.color.light_black
+    ) {
+        chipLayout.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        textView.setText(labelRes)
         val color = ContextCompat.getColor(
-            chip.context,
-            if (active) R.color.tealGreen else R.color.statusChipInactive
+            textView.context,
+            if (active) activeColorRes else R.color.statusChipInactiveLight
         )
-        chip.setTextColor(color)
-        chip.compoundDrawableTintList = ColorStateList.valueOf(color)
+        textView.setTextColor(color)
+        iconView.setImageResource(iconRes)
+        ImageViewCompat.setImageTintList(iconView, ColorStateList.valueOf(color))
     }
 }

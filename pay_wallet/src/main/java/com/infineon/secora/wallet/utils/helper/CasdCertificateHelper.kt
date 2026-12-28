@@ -3,6 +3,9 @@
 // SPDX-License-Identifier: MIT
 
 /**
+ * Description: CasdCertificateHelper.kt is a helper object that fetches the MDES or VTS CASD certificate from the
+ * connected BLE wearable.
+ *
  * Reads the CASD Certificate Store from the connected secure element for wallet APIs.
  */
 package com.infineon.secora.wallet.utils.helper
@@ -74,7 +77,7 @@ object CasdCertificateHelper {
      */
     private suspend fun readCasdCertificatesBle(
         context: Context,
-        protocol: com.infineon.secora.wearable.protocolapi.IAsyncProtocol
+        protocol: com.infineon.secora.iwearable.IWearable
     ): CasdCertificates? = suspendCancellableCoroutine { continuation ->
         ScriptRunner()
             .fetchCasdCertificates(context, protocol)

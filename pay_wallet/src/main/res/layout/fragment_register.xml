@@ -66,7 +66,7 @@
             style="@style/TextStyle400"
             android:layout_width="wrap_content"
             android:layout_marginTop="@dimen/dp10"
-            android:text="@string/password"
+            android:text="@string/place_holder_password"
             android:textSize="@dimen/sp18"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@+id/etRegisterUsername" />
@@ -88,7 +88,7 @@
             android:layout_height="@dimen/dp50"
             android:layout_marginTop="@dimen/dp10"
             android:background="@drawable/border_grey_white_bg"
-            android:hint="@string/place_holder_password"
+            android:hint="@string/password"
             android:inputType="textPassword"
             android:paddingStart="@dimen/dp10"
             android:paddingEnd="@dimen/dp40"
@@ -105,7 +105,7 @@
             app:layout_constraintBottom_toBottomOf="@id/etRegisterPassword"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="@id/etRegisterPassword"
-            app:srcCompat="@drawable/eye_slash" />
+            app:srcCompat="@drawable/eye_open" />
 
 
 
@@ -143,7 +143,7 @@
             app:layout_constraintBottom_toBottomOf="@id/etRepeatPassword"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="@id/etRepeatPassword"
-            app:srcCompat="@drawable/eye_slash" />
+            app:srcCompat="@drawable/eye_open" />
 
         <androidx.appcompat.widget.AppCompatTextView
             android:id="@+id/btnRegister"

@@ -11,6 +11,7 @@ package com.infineon.secora.wallet.adapter
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.widget.ImageViewCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.infineon.secora.wallet.R
 import com.infineon.secora.wallet.cdcvm.WearableHandState
@@ -53,7 +54,7 @@ class PaymentDeviceAdapter(
                 val position = bindingAdapterPosition
                 if (position != RecyclerView.NO_POSITION) {
                     onItemClicked(
-                        devices[position].paymentAppInstanceId.toString(),
+                        devices[position].wearableAppInstanceId.toString(),
                         position
                     )
                 } // Pass the clicked item to the callback
@@ -123,26 +124,27 @@ class PaymentDeviceAdapter(
          */
         private fun bindConnectedState(paymentDevice: PaymentDeviceList) {
             val context = itemView.context.applicationContext
-            // Green only when Bluetooth is on and this device is connected; black when BT is off or device disconnected.
             val showConnected = BluetoothStateManager.isBluetoothTurnedOn(context)
                 && BluetoothStateManager.isDeviceConnected(paymentDevice.seId, context)
-            val bluetoothIcon = if (showConnected) {
-                R.drawable.ic_bluetooth_connected
-            } else {
-                R.drawable.ic_bluetooth_disconnected
-            }
-
             val isNfc = paymentDevice.deviceName?.contains(NFC_DEVICE_MODEL) == true
-            if (isNfc) {
-                binding.nfcImageView.setImageResource(R.drawable.icon_nfc)
-            } else {
-                binding.nfcImageView.setImageResource(bluetoothIcon)
-            }
+            binding.nfcImageView.setImageResource(
+                when {
+                    isNfc -> R.drawable.icon_nfc
+                    showConnected -> R.drawable.ic_bluetooth
+                    else -> R.drawable.ic_bluetooth_disconnected
+                }
+            )
+            binding.nfcImageView.clearColorFilter()
+            ImageViewCompat.setImageTintList(binding.nfcImageView, null)
 
             // Hand icon: only for the connected BLE wearable; hidden when BT off / disconnected / NFC.
-            renderHand(if (showConnected && !isNfc) WearableHandState.handFor(paymentDevice.seId) else WearableHandState.Hand.HIDDEN)
+            renderHand(
+                if (showConnected && !isNfc) WearableHandState.handFor(paymentDevice.seId)
+                else WearableHandState.Hand.HIDDEN
+            )
 
             binding.nfcImageView.isClickable = false
+            binding.nfcImageView.setOnClickListener(null)
             itemView.isClickable = true
         }
 
@@ -160,6 +162,11 @@ class PaymentDeviceAdapter(
             }
         }
 
+        /**
+         * Sets the hand icon image and makes the hand icon visible.
+         *
+         * @param drawableRes Drawable resource of the hand icon to show.
+         */
         private fun showHand(drawableRes: Int) {
             binding.imgHand.setImageResource(drawableRes)
             binding.imgHand.visibility = View.VISIBLE
@@ -172,6 +179,15 @@ class PaymentDeviceAdapter(
             binding.nfcImageView.setImageResource(R.drawable.user_registration_icon)
             binding.imgHand.visibility = View.GONE
             binding.nfcImageView.isClickable = true
+            binding.nfcImageView.setOnClickListener {
+                val position = bindingAdapterPosition
+                if (position != RecyclerView.NO_POSITION) {
+                    onButtonClick(
+                        devices[position].walletAppInstanceId.toString(),
+                        position
+                    )
+                }
+            }
             itemView.isClickable = false
         }
     }

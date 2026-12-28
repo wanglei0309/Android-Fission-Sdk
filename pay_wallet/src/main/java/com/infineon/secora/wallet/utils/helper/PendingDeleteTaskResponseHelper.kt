@@ -8,7 +8,7 @@
  **/
 package com.infineon.secora.wallet.utils.helper
 
-import com.infineon.secora.wallet.client.data.models.GetPendingResponse
+import com.infineon.secora.wallet.client.data.models.FetchPendingTasksResponse
 import com.infineon.secora.wallet.utils.constants.Constants
 
 object PendingDeleteTaskResponseHelper {
@@ -18,7 +18,7 @@ object PendingDeleteTaskResponseHelper {
      *
      * @param response Get-pending-task response from the wallet SDK.
      */
-    fun isNoPendingDeleteTask(response: GetPendingResponse): Boolean {
+    fun isNoPendingDeleteTask(response: FetchPendingTasksResponse): Boolean {
         if (response.statusCode == Constants.GET_DEVICE_PENDING_TASK_EMPTY_CODE) return true
         return response.statusMessage?.contains("No pending task", ignoreCase = true) == true
     }

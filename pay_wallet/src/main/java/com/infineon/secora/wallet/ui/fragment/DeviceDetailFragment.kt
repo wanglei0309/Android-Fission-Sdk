@@ -11,7 +11,6 @@ package com.infineon.secora.wallet.ui.fragment
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Color
 import android.os.Bundle
 import android.util.Base64
 import android.view.LayoutInflater
@@ -19,7 +18,6 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.graphics.toColorInt
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -29,23 +27,23 @@ import com.bumptech.glide.Glide
 import com.google.android.material.tabs.TabLayoutMediator
 import com.infineon.secora.wallet.R
 import com.infineon.secora.wallet.adapter.ViewPagerAdapter
-import com.infineon.secora.wallet.data.local.StorageRepository
-import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import com.infineon.secora.wallet.cdcvm.WearableStatus
 import com.infineon.secora.wallet.cdcvm.WearableStatusChips
 import com.infineon.secora.wallet.cdcvm.WearableStatusMonitor
+import com.infineon.secora.wallet.data.local.StorageRepository
+import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import com.infineon.secora.wallet.databinding.FragmentDeviceDetailBinding
+import com.infineon.secora.wallet.domain.wearable.ble.BluetoothUiStateManager
+import com.infineon.secora.wallet.firebase.EventBus
 import com.infineon.secora.wallet.logger.ApplicationLogger
 import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
 import com.infineon.secora.wallet.ui.home.MainActivity
-import com.infineon.secora.wallet.domain.wearable.ble.BluetoothStateManager
-import com.infineon.secora.wallet.domain.wearable.ble.BluetoothUiStateManager
-import com.infineon.secora.wallet.firebase.EventBus
+import com.infineon.secora.wallet.utils.StringUtils.isEmptyString
 import com.infineon.secora.wallet.utils.constants.BundleKey
 import com.infineon.secora.wallet.utils.constants.Constants
-import com.infineon.secora.wallet.utils.constants.Constants.COLOR_WHITE
-import com.infineon.secora.wallet.utils.StringUtils.isEmptyString
 import com.infineon.secora.wallet.utils.constants.Constants.ACTION_DEVICE_STATUS_UPDATE
+import com.infineon.secora.wallet.utils.helper.UIHelper.resolveCardTextColor
+import com.infineon.secora.wallet.utils.helper.UIHelper.toSafeColor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -59,13 +57,11 @@ class DeviceDetailFragment : BaseFragment() {
 
     private var bitmap: Bitmap? = null
     private var panSuffix: String? = null
-    private var foregroundColor: String? = null
-    private var backgroundColor: String? = null
-    private var labelColor: String? = null
 
     private lateinit var activity: MainActivity
     private lateinit var binding: FragmentDeviceDetailBinding
     private lateinit var pnoType: String
+    private var cardStatus: String? = null
 
     /** Shared status pills (Bluetooth / on-body / payment). */
     private lateinit var statusChips: WearableStatusChips
@@ -104,11 +100,11 @@ class DeviceDetailFragment : BaseFragment() {
         val cardNickName = arguments?.getString(BundleKey.CARD_NICK_NAME).toString()
 
         val defaultTabIndex = arguments?.getInt(BundleKey.DEFAULT_TAB_INDEX, -1) ?: -1
-        val contactNumber = arguments?.getString(BundleKey.CONTACT_NUMBER).toString()
-        val privacyPolicyURL = arguments?.getString(BundleKey.PRIVACY_POLICY_URL).toString()
-        val contactWebsite = arguments?.getString(BundleKey.CONTACT_WEBSITE).toString()
-        val termsAndConditionsURL = arguments?.getString(BundleKey.TERMS_AND_CONDITIONS_URL).toString()
-        val contactEmail = arguments?.getString(BundleKey.CONTACT_EMAIL).toString()
+        val contactNumber = arguments?.getString(BundleKey.CONTACT_NUMBER).orEmpty()
+        val privacyPolicyURL = arguments?.getString(BundleKey.PRIVACY_POLICY_URL).orEmpty()
+        val contactWebsite = arguments?.getString(BundleKey.CONTACT_WEBSITE).orEmpty()
+        val termsAndConditionsURL = arguments?.getString(BundleKey.TERMS_AND_CONDITIONS_URL).orEmpty()
+        val contactEmail = arguments?.getString(BundleKey.CONTACT_EMAIL).orEmpty()
         val cardExpiryDate = arguments?.getString(BundleKey.CARD_EXP_DATE).toString()
         var formatedCardExpiry = cardExpiryDate
 
@@ -122,16 +118,18 @@ class DeviceDetailFragment : BaseFragment() {
         binding.tvNickName.text = cardNickName
         loadLocalCardImage(assetId.toString())
 
+        val bankName = arguments?.getString(BundleKey.BANK_NAME).orEmpty()
         val adapter = ViewPagerAdapter(
             this,
             pnoType,
-            cardStatus,
+            cardStatus.toString(),
             contactNumber,
             privacyPolicyURL,
             contactWebsite,
             termsAndConditionsURL,
             contactEmail,
-            panSuffix!!
+            panSuffix!!,
+            bankName
         )
 
         binding.viewPager.adapter = adapter
@@ -160,6 +158,7 @@ class DeviceDetailFragment : BaseFragment() {
                 TabState.historySelectedTabIndex = position
             }
         })
+        setupWearableSettingsEntry()
         setupBackPressedCallback()
         setupListenersAndReceivers()
         return binding.root
@@ -181,16 +180,25 @@ class DeviceDetailFragment : BaseFragment() {
         }
     }
 
+    /**
+     * Loads the locally stored card image and colours for an asset and shows the card artwork. The label colour or
+     * foreground colour is applied to the card expiry and PAN texts.
+     *
+     * @param assetId Asset ID of the card image to load.
+     */
     private fun loadLocalCardImage(assetId: String) {
         lifecycleScope.launch {
             val cardData = StorageRepository.getLocalCardImageByAssetId(requireContext(), assetId)
-            foregroundColor = cardData.foreGroundColor
-            backgroundColor = cardData.backGroundColor
-            labelColor = cardData.labelColor
+            val foregroundColor = cardData.foreGroundColor
+            val backgroundColor = cardData.backGroundColor
+            val labelColor = cardData.labelColor
 
-            val colorInt = labelColor.toSafeColor()
+            val colorInt = resolveCardTextColor(labelColor, foregroundColor)
             binding.cardBranding.tvCardExpiry.setTextColor(colorInt)
             binding.cardBranding.tvCardPan.setTextColor(colorInt)
+
+            val bgColorInt = backgroundColor.toSafeColor()
+            binding.cardBranding.cardBrandingView.setCardBackgroundColor(bgColorInt)
 
             getCardImage(cardData.cardImage.toString())
         }
@@ -202,14 +210,28 @@ class DeviceDetailFragment : BaseFragment() {
      */
     private fun setupBackPressedCallback() {
         val navigationFromNotification = arguments?.getBoolean(BundleKey.NAVIGATION_FROM_NOTIFICATION) == true
-        logger.debug(":: Details Screen  navigationFromNotification flag : $navigationFromNotification")
+        val isPending = cardStatus == Constants.PENDING
+        logger.debug(":: Details Screen  navigationFromNotification flag : $navigationFromNotification, isPending: $isPending")
         activity.supportActionBar?.setDisplayHomeAsUpEnabled(true)
         requireActivity().onBackPressedDispatcher.addCallback(
-            viewLifecycleOwner, object : OnBackPressedCallback(navigationFromNotification) {
+            viewLifecycleOwner, object : OnBackPressedCallback(navigationFromNotification || isPending) {
                 override fun handleOnBackPressed() {
-                    findNavController().navigate(R.id.deviceListFragment)
+                    if (isPending) {
+                        findNavController().popBackStack(R.id.cardListFragment, false)
+                    } else {
+                        findNavController().navigate(R.id.deviceListFragment)
+                    }
                 }
             })
+    }
+
+    /**
+     * Exposes the wearable configuration entry point.
+     *
+     * The gear icon in the device row opens the wearable configuration screen.
+     */
+    private fun setupWearableSettingsEntry() {
+        showWearableSettingsEntry(binding.deviceDetails.imgDeviceSettings)
     }
 
     /**
@@ -226,6 +248,7 @@ class DeviceDetailFragment : BaseFragment() {
         if (!::statusChips.isInitialized) return
         statusChips.setVisible(!status.isNfc)
         statusChips.render(status)
+        updateBluetoothIconState()
     }
 
     /**
@@ -284,17 +307,19 @@ class DeviceDetailFragment : BaseFragment() {
         }
     }
 
+    private val btStateListener: () -> Unit = {
+        if (isAdded) {
+            updateBluetoothIconState()
+        }
+    }
+
     /**
      * Lifecycle callback:
      * Registers for Bluetooth UI state updates when the screen becomes visible.
      */
     override fun onStart() {
         super.onStart()
-        BluetoothUiStateManager.register(requireContext()) {
-            if (isAdded) {
-                updateBluetoothIconState()
-            }
-        }
+        BluetoothUiStateManager.register(requireContext(), btStateListener)
     }
 
     /**
@@ -303,22 +328,7 @@ class DeviceDetailFragment : BaseFragment() {
      */
     override fun onStop() {
         super.onStop()
-        BluetoothUiStateManager.unregister {
-            updateBluetoothIconState()
-        }
-    }
-
-    /**
-     * Safely converts a nullable color string to an Android color [Int].
-     *
-     * Falls back to [COLOR_WHITE] when the value is missing, then to [default] when parsing fails.
-     *
-     * @param default Color [Int] returned when [toColorInt] fails on the resolved string.
-     * @return Parsed color [Int], or [default] when the value is missing or invalid.
-     */
-    private fun String?.toSafeColor(default: Int = Color.WHITE): Int {
-        val colorString = if (!isEmptyString(this)) this!! else COLOR_WHITE
-        return runCatching { colorString.toColorInt() }.getOrDefault(default)
+        BluetoothUiStateManager.unregister(btStateListener)
     }
 
     /**
@@ -326,17 +336,16 @@ class DeviceDetailFragment : BaseFragment() {
      */
     private fun updateBluetoothIconState() {
         val selectedSeId = StorageRepository.readString(PreferenceKey.DEVICE_SE_ID)
-        val showConnected = BluetoothStateManager.isBluetoothTurnedOn(requireContext())
-            && BluetoothStateManager.isDeviceConnected(selectedSeId, requireContext())
-        val iconRes = if (isNFC())
-            R.drawable.icon_nfc
-        else if (showConnected) {
-            R.drawable.ic_bluetooth_connected
-        } else {
-            R.drawable.ic_bluetooth_disconnected
-        }
-        binding.deviceDetails.imgBluetooth.setImageResource(iconRes)
-        binding.deviceDetails.imgBluetooth.clearColorFilter()
+        bindConnectionStatus(
+            icon = binding.deviceDetails.imgBluetooth,
+            label = binding.deviceDetails.textConnectionStatus,
+            row = binding.deviceDetails.layoutConnectionStatus,
+            seId = selectedSeId,
+            onReconnect = {
+                statusMonitor.requestPoll()
+                updateBluetoothIconState()
+            }
+        )
     }
 
     /*
@@ -344,8 +353,9 @@ class DeviceDetailFragment : BaseFragment() {
      */
     private fun setDefaultCardImage() {
         when (pnoType) {
-            "MDES" -> binding.cardBranding.ivCard.setImageResource(R.drawable.default_master)
-            "VTS" -> binding.cardBranding.ivCard.setImageResource(R.drawable.default_visa)
+            Constants.PNO_MDES -> binding.cardBranding.ivCard.setImageResource(R.drawable.default_master)
+            Constants.PNO_VTS -> binding.cardBranding.ivCard.setImageResource(R.drawable.default_visa)
+            Constants.PNO_RUPAY -> binding.cardBranding.ivCard.setImageResource(R.drawable.default_rupay)
         }
     }
 }

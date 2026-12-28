@@ -50,6 +50,14 @@
             android:indeterminateDrawable="@drawable/anim_rotate"
             android:indeterminateTint="@color/colorPrimaryFxd" />
 
+        <ImageView
+            android:id="@+id/ivScanAnimation"
+            android:layout_width="@dimen/dp300"
+            android:layout_height="@dimen/dp300"
+            android:contentDescription="@null"
+            android:scaleType="fitCenter"
+            android:visibility="gone" />
+
         <androidx.appcompat.widget.AppCompatTextView
             android:id="@+id/tv_process"
             style="@style/TextStyle400"

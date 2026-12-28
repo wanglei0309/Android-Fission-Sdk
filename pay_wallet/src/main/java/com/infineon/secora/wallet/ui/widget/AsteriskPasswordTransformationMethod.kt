@@ -42,11 +42,13 @@ class AsteriskPasswordTransformationMethod : PasswordTransformationMethod() {
         private val source: CharSequence
     ) : CharSequence by source {
 
+        /** Returns the mask character for every position, so no real character is ever displayed. */
         override fun get(index: Int): Char {
             index.hashCode()
             return MASK_CHAR
         }
 
+        /** Returns the requested range of the source, still masked. */
         override fun subSequence(startIndex: Int, endIndex: Int): CharSequence {
             return PasswordCharSequence(source.subSequence(startIndex, endIndex))
         }

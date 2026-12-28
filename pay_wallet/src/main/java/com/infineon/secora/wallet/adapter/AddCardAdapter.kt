@@ -10,26 +10,25 @@ package com.infineon.secora.wallet.adapter
 
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.PorterDuff
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import androidx.core.graphics.toColorInt
 import androidx.core.widget.ImageViewCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.infineon.secora.wallet.R
 import com.infineon.secora.wallet.client.data.models.common.CardList
 import com.infineon.secora.wallet.data.local.StorageRepository
+import com.infineon.secora.wallet.utils.helper.CardRedigitizeHelper
+import com.infineon.secora.wallet.utils.helper.CardStatusDotHelper
 import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import com.infineon.secora.wallet.databinding.ItemWalletCardBinding
 import com.infineon.secora.wallet.logger.ApplicationLogger
 import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
-import com.infineon.secora.wallet.utils.StringUtils.isEmptyString
-import com.infineon.secora.wallet.utils.constants.Constants
-import com.infineon.secora.wallet.utils.constants.Constants.DEFAULT_COLOR
 import com.infineon.secora.wallet.utils.constants.Constants.PNO_MDES
+import com.infineon.secora.wallet.utils.constants.Constants.PNO_RUPAY
 import com.infineon.secora.wallet.utils.constants.Constants.PNO_VTS
+import com.infineon.secora.wallet.utils.helper.UIHelper.toSafeColor
 
 /**
  * Adapter class for displaying a list of cards in a RecyclerView.
@@ -84,7 +83,6 @@ class AddCardAdapter(
         position: Int
     ) {
         val cardData = cardDataList[position]
-
         setupCardInfo(holder, cardData)
         setupNicknameAndDefault(holder, cardData)
         setupCardStatus(holder, cardData)
@@ -101,26 +99,20 @@ class AddCardAdapter(
      * @param cardData The card data object containing card type, suffix, and expiration date.
      */
     private fun setupCardInfo(holder: MyViewHolder, cardData: CardList) {
-        val expiryDate = cardData.expirationDate.toString()
-        var formattedExpiryDate = expiryDate
-
-        if (!expiryDate.contains(Constants.SLASH)) {
-            formattedExpiryDate = expiryDate.take(2) + Constants.SLASH + expiryDate.substring(2, 4)
-        }
 
         val context = holder.itemView.context
 
         val brand = when (cardData.pnoType) {
             PNO_MDES -> context.getString(R.string.master_card)
             PNO_VTS -> context.getString(R.string.visa)
+            PNO_RUPAY -> context.getString(R.string.rupay)
             else -> ""
         }
 
         holder.binding.tvCardInfo.text = context.getString(
             R.string.card_masked_format,
             brand,
-            cardData.dpanSuffix,
-            formattedExpiryDate
+            cardData.dpanSuffix
         )
     }
 
@@ -138,7 +130,7 @@ class AddCardAdapter(
      */
     private fun setupNicknameAndDefault(holder: MyViewHolder, cardData: CardList) {
         val nickname = nicknameMap.entries.find {
-            it.key.first == cardData.paymentAppInstanceId &&
+            it.key.first == cardData.wearableAppInstanceId &&
                 it.key.second.endsWith(cardData.dpanSuffix ?: "")
         }?.value
 
@@ -171,9 +163,12 @@ class AddCardAdapter(
      * @param cardData The card data whose status is to be displayed.
      */
     private fun setupCardStatus(holder: MyViewHolder, cardData: CardList) {
-        val status = cardData.status
+        val context = holder.itemView.context
+        val needsRedigitize = CardRedigitizeHelper.needsRedigitize(cardData)
+        val status = if (needsRedigitize) context.getString(R.string.redigitize) else cardData.status
+        logger.info("AddCardAdapter setupCardStatus: ref=${cardData.digitizationReferenceNumber}, redigitizeStatus=${cardData.redigitizationStatus}, finalStatus=$status")
         holder.binding.tvStatus.text = status
-        cardData.status = status
+        CardStatusDotHelper.applyStatusDotColor(holder.binding.tvStatus, needsRedigitize, cardData.status)
     }
 
     /**
@@ -198,7 +193,7 @@ class AddCardAdapter(
 
         val base64Image = assetId?.let { imageMap[it] }
         if (base64Image != null) {
-            holder.binding.imgCard.setImageBitmap(base64Image);
+            holder.binding.imgCard.setImageBitmap(base64Image)
         } else {
             setupDefaultCardImage(holder, colors)
         }
@@ -225,21 +220,6 @@ class AddCardAdapter(
     }
 
     /**
-     * Converts a nullable string to a color integer safely.
-     *
-     * If the string is null, empty, or not a valid color, returns [default].
-     * By default, [default] is Color.WHITE.
-     *
-     * @receiver Nullable string representing a color (e.g., "#FF0000").
-     * @param default Fallback color if parsing fails or string is null/empty.
-     * @return Parsed color as an Int, or [default] on failure.
-     */
-    private fun String?.toParsedColor(default: Int = Color.WHITE): Int =
-        runCatching {
-            if (!isEmptyString(this)) this!!.toColorInt() else DEFAULT_COLOR.toColorInt()
-        }.getOrDefault(default)
-
-    /**
      * Determines the background and foreground colors for a card.
      *
      * Defaults to white if the provided color strings are null or invalid.
@@ -260,7 +240,7 @@ class AddCardAdapter(
             else -> null
         }
 
-        return backgroundColor.toParsedColor() to foregroundColor.toParsedColor()
+        return backgroundColor.toSafeColor() to foregroundColor.toSafeColor()
     }
 
     /**

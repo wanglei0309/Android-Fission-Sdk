@@ -1,6 +1,11 @@
 // SPDX-FileCopyrightText: 2025 Infineon Technologies AG
 //
 // SPDX-License-Identifier: MIT
+
+/**
+ * Description: BluetoothUiStateManager.kt is a singleton that listens to system Bluetooth broadcasts (adapter state
+ * and ACL connect or disconnect), updates BluetoothStateManager and notifies the registered UI listeners.
+ **/
 package com.infineon.secora.wallet.domain.wearable.ble
 
 import android.bluetooth.BluetoothAdapter
@@ -10,7 +15,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import androidx.core.os.BundleCompat
-import com.infineon.secora.wallet.PayExternalLaunch
 import com.infineon.secora.wallet.data.local.StorageRepository
 import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 
@@ -48,6 +52,7 @@ object BluetoothUiStateManager {
                         BluetoothAdapter.STATE_OFF -> {
                             BluetoothStateManager.setBluetoothEnabled(false)
                             BluetoothStateManager.clearAllConnectedDevices()
+
                         }
 
                         BluetoothAdapter.STATE_ON -> {
@@ -78,11 +83,8 @@ object BluetoothUiStateManager {
                             BluetoothDevice::class.java
                         )
                     }
-                    device?.let {
-                        if (!PayExternalLaunch.shouldIgnoreHostAclDisconnect(it.address)) {
-                            BluetoothStateManager.removeConnectedDevice(it.address)
-                        }
-                    }
+                    device?.let { BluetoothStateManager.removeConnectedDevice(it.address) }
+
                     notifyListeners()
                 }
             }
@@ -110,7 +112,11 @@ object BluetoothUiStateManager {
                 addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
                 addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
             }
-            context.applicationContext.registerReceiver(bluetoothReceiver, filter)
+            context.applicationContext.registerReceiver(
+                bluetoothReceiver,
+                filter,
+                Context.RECEIVER_EXPORTED
+            )
             receiverRegistered = true
         }
 

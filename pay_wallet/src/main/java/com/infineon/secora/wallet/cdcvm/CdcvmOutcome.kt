@@ -1,3 +1,11 @@
+// SPDX-FileCopyrightText: 2026 Infineon Technologies AG
+//
+// SPDX-License-Identifier: MIT
+
+/**
+ * Description: CdcvmOutcome.kt defines the sealed result type returned by CDCVM operations, with one case for each
+ * outcome that the passcode screens handle differently.
+ **/
 package com.infineon.secora.wallet.cdcvm
 
 import com.infineon.secora.wearable.cdcvm.CvmState
@@ -41,6 +49,12 @@ sealed interface CdcvmOutcome {
     data object CredentialMismatch : CdcvmOutcome
 
     /**
+     * The wearable reported that it is not on the wrist, so verification was refused before any
+     * secure channel was opened. Ask the user to put it on and try again.
+     */
+    data object OffBody : CdcvmOutcome
+
+    /**
      * The passcode was rejected by policy before any command was sent. [reason] names the rule.
      */
     data class PolicyRejected(val reason: String) : CdcvmOutcome
@@ -74,6 +88,7 @@ sealed interface CdcvmOutcome {
         Blocked -> "CVM is blocked"
         NotProvisioned -> "no passcode provisioned - run setup first"
         CredentialMismatch -> "OEM credentials do not match this secure element"
+        OffBody -> "wearable is not on body"
         is PolicyRejected -> "passcode rejected by policy: $reason"
         is NotConnected -> "not connected: $reason"
         is Failed ->

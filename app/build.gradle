@@ -1,3 +1,17 @@
+import com.android.build.api.instrumentation.AsmClassVisitorFactory
+import com.android.build.api.instrumentation.ClassContext
+import com.android.build.api.instrumentation.ClassData
+import com.android.build.api.instrumentation.InstrumentationParameters
+import com.android.build.api.instrumentation.InstrumentationScope
+import org.objectweb.asm.AnnotationVisitor
+import org.objectweb.asm.Handle
+import org.objectweb.asm.RecordComponentVisitor
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.FieldVisitor
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
+import org.objectweb.asm.tree.AnnotationNode
+
 apply plugin: 'com.android.application'
 // 支付开卡/发卡流程移植自 Infineon 的钱包 demo，那部分是 Kotlin
 apply plugin: 'org.jetbrains.kotlin.android'
@@ -71,7 +85,7 @@ repositories {
     flatDir {
         // 第二个目录是钱包后端 aar 所在处：:pay_wallet 以 flatDir 形式依赖它，
         // 宿主 app 解析传递依赖时也要能看到同一个目录
-        dirs file('libs'), file('../pay_wallet/libs')
+        dirs file('libs'), file('../pay_wallet/libs'), file('../sdk/payment-sdk-2.4.7/layered'), file('../sdk/payment-sdk-2.4.7/fission')
     }
 }
 
@@ -119,7 +133,8 @@ dependencies {
     api rootProject.ext.dependencies["replaying"]
     api rootProject.ext.dependencies["utilcodex"]
 
-    implementation(name: 'fissionsdk_v2-release-v2.4.7', ext: 'aar')
+    // 宿主包内含 iwearable，Wearable 和 BLE 由 pay_wallet 提供与源码 Demo 一致的厂商 AAR。
+    implementation(name: 'fissionsdk_v2-release-v2.4.7-host', ext: 'aar')
 
     // 支付链路依赖（交付 aar 不内嵌，由宿主提供）
     implementation 'org.bouncycastle:bcprov-jdk18on:1.83'
@@ -191,3 +206,344 @@ configurations.all {
 }
 
 apply plugin: 'com.google.gms.google-services'
+
+// SECORA Wallet receives the device list inside the SDK, before the host callback.
+// Add Gson read aliases while keeping the vendor AAR and its canonical JSON names intact.
+abstract class SecoraDeviceListAliases implements AsmClassVisitorFactory<InstrumentationParameters.None> {
+    private static final Map<String, Map<String, String>> ALIASES = [
+        'com.infineon.secora.wallet.client.data.models.devices.PaymentDeviceResponse': [
+            wearableDeviceLists: 'paymentDeviceLists'
+        ],
+        'com.infineon.secora.wallet.client.data.models.devices.PaymentDeviceLists': [
+            wearableAppInstanceId: 'paymentAppInstanceId'
+        ]
+    ]
+    private static final String SERIALIZED_NAME = 'Lcom/google/gson/annotations/SerializedName;'
+
+    @Override
+    boolean isInstrumentable(ClassData classData) {
+        ALIASES.containsKey(classData.className)
+    }
+
+    @Override
+    ClassVisitor createClassVisitor(ClassContext context, ClassVisitor next) {
+        def fields = ALIASES[context.currentClassData.className]
+        return new ClassVisitor(Opcodes.ASM9, next) {
+            @Override
+            FieldVisitor visitField(int access, String name, String descriptor, String signature, Object value) {
+                def field = super.visitField(access, name, descriptor, signature, value)
+                String alias = fields[name]
+                if (field == null || alias == null) return field
+
+                return new FieldVisitor(Opcodes.ASM9, field) {
+                    @Override
+                    AnnotationVisitor visitAnnotation(String type, boolean visible) {
+                        def target = super.visitAnnotation(type, visible)
+                        if (type != SERIALIZED_NAME || target == null) return target
+
+                        return new AnnotationNode(Opcodes.ASM9, type) {
+                            @Override
+                            void visitEnd() {
+                                int index = values.indexOf('alternate')
+                                if (index < 0) {
+                                    visit('alternate', [alias])
+                                } else if (!values[index + 1].contains(alias)) {
+                                    values[index + 1].add(alias)
+                                }
+                                accept(target)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Restore the 2.1.0 sequence-counter query parameter on the pinned PERF transports.
+// DeleteDeviceRequest in this SDK is only used for logging.
+abstract class SecoraSequenceCounterCompat implements AsmClassVisitorFactory<InstrumentationParameters.None> {
+    private static final String SERVICE = 'sdegasd/hr'
+    private static final String TRANSPORT = 'hr.ssd'
+    private static final String PENDING_SERVICE = 'sdegasd/tj'
+    private static final String PENDING_TRANSPORT = 'ewwee.hr'
+    private static final String METHOD = 'deleteDeviceUser'
+    private static final String STRING = 'Ljava/lang/String;'
+    private static final String CONTINUATION = 'Lkotlin/coroutines/Continuation'
+    private static final String ORIGINAL = '(' + STRING + STRING + 'Z' + STRING + CONTINUATION + ';)Ljava/lang/Object;'
+    private static final String PENDING_ORIGINAL = '(' + STRING * 3 + CONTINUATION + ';)Ljava/lang/Object;'
+    private static final String COUNTER_SOURCE =
+        'com/infineon/secora/wallet/domain/walletsdk/SecoraRequestCounters'
+
+    @Override
+    boolean isInstrumentable(ClassData classData) {
+        classData.className in [SERVICE.replace('/', '.'), TRANSPORT, PENDING_SERVICE.replace('/', '.'), PENDING_TRANSPORT]
+    }
+
+    @Override
+    ClassVisitor createClassVisitor(ClassContext context, ClassVisitor next) {
+        String className = context.currentClassData.className
+        boolean pending = className in [PENDING_SERVICE.replace('/', '.'), PENDING_TRANSPORT]
+        String serviceOwner = pending ? PENDING_SERVICE : SERVICE
+        String methodNameForRequest = pending ? 'fetchPendingTasks' : METHOD
+        String original = pending ? PENDING_ORIGINAL : ORIGINAL
+        String patched = original.replace(CONTINUATION, STRING + CONTINUATION)
+        int counterIndex = pending ? 3 : 4
+        boolean service = className == serviceOwner.replace('/', '.')
+        return new ClassVisitor(Opcodes.ASM9, next) {
+            @Override
+            MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] exceptions) {
+                if (service && name == methodNameForRequest && desc == original) {
+                    def method = super.visitMethod(access, name, patched,
+                        sig?.replace(CONTINUATION, STRING + CONTINUATION), exceptions)
+                    return new MethodVisitor(Opcodes.ASM9, method) {
+                        @Override
+                        void visitAnnotableParameterCount(int count, boolean visible) {
+                            super.visitAnnotableParameterCount(count + 1, visible)
+                        }
+
+                        @Override
+                        AnnotationVisitor visitParameterAnnotation(int parameter, String type, boolean visible) {
+                            return super.visitParameterAnnotation(parameter < counterIndex ? parameter : parameter + 1, type, visible)
+                        }
+
+                        @Override
+                        void visitEnd() {
+                            def query = super.visitParameterAnnotation(counterIndex, 'Lretrofit2/http/Query;', true)
+                            query.visit('value', 'currentSequenceCounter')
+                            query.visitEnd()
+                            super.visitEnd()
+                        }
+                    }
+                }
+
+                def method = super.visitMethod(access, name, desc, sig, exceptions)
+                if (service) return method
+                return new MethodVisitor(Opcodes.ASM9, method) {
+                    @Override
+                    void visitMethodInsn(int opcode, String owner, String methodName, String descriptor, boolean itf) {
+                        if (owner == serviceOwner && methodName == methodNameForRequest && descriptor == original) {
+                            super.visitVarInsn(Opcodes.ALOAD, 1) // seId on both transports
+                            if (pending) {
+                                super.visitVarInsn(Opcodes.ALOAD, 2) // digitizationReferenceNumber
+                                super.visitMethodInsn(Opcodes.INVOKESTATIC, COUNTER_SOURCE, 'forPendingTasks',
+                                    '(' + STRING + STRING + ')' + STRING, false)
+                            } else {
+                                super.visitVarInsn(Opcodes.ALOAD, 3) // wearableAppInstanceId
+                                super.visitVarInsn(Opcodes.ILOAD, 2) // deviceConnected
+                                super.visitMethodInsn(Opcodes.INVOKESTATIC, COUNTER_SOURCE, 'forRequest',
+                                    '(' + STRING + STRING + 'Z)' + STRING, false)
+                            }
+                            super.visitInsn(Opcodes.SWAP) // keep Continuation as the last argument
+                            descriptor = patched
+                        }
+                        super.visitMethodInsn(opcode, owner, methodName, descriptor, itf)
+                    }
+
+                    @Override
+                    void visitMaxs(int maxStack, int maxLocals) {
+                        super.visitMaxs(maxStack + 3, maxLocals)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Prep SE shares its request model with registration. Set the counter only at
+// the Prep SE transport call so other callers keep their original payload.
+abstract class SecoraPrepSeCounterCompat implements AsmClassVisitorFactory<InstrumentationParameters.None> {
+    private static final String REQUEST =
+        'com/infineon/secora/wallet/client/data/models/devices/RegisterPaymentDeviceRequest'
+    private static final String STATUS_REQUEST = 'com/infineon/secora/wallet/client/data/models/common/UpdateCardStatusRequest'
+    private static final String SE_INFO = 'com/infineon/secora/wallet/client/data/models/devices/SeInfo'
+    private static final String STRING = 'Ljava/lang/String;'
+    private static final String COUNTER = 'currentSequenceCounter'
+    private static final String SET_COUNTER = 'setHostPreparationCounter'
+
+    @Override
+    boolean isInstrumentable(ClassData data) {
+        data.className in [REQUEST.replace('/', '.'), 'ewwee.tj', STATUS_REQUEST.replace('/', '.'), 'ewwee.eger']
+    }
+
+    @Override
+    ClassVisitor createClassVisitor(ClassContext context, ClassVisitor next) {
+        String className = context.currentClassData.className
+        boolean status = className in [STATUS_REQUEST.replace('/', '.'), 'ewwee.eger']
+        String requestOwner = status ? STATUS_REQUEST : REQUEST
+        boolean request = className == requestOwner.replace('/', '.')
+        String service = status ? 'sdegasd/f' : 'sdegasd/gaerjaa'
+        String api = status ? 'updateCardStatus' : 'prepSE'
+        return new ClassVisitor(Opcodes.ASM9, next) {
+            @Override
+            MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
+                def method = super.visitMethod(access, name, desc, signature, exceptions)
+                if (request) return method
+                return new MethodVisitor(Opcodes.ASM9, method) {
+                    @Override
+                    void visitMethodInsn(int opcode, String owner, String called, String descriptor, boolean itf) {
+                        if (owner == service && called == api &&
+                            descriptor == '(' + STRING + 'L' + requestOwner + ';Lkotlin/coroutines/Continuation;)Ljava/lang/Object;') {
+                            super.visitInsn(Opcodes.SWAP)
+                            super.visitInsn(Opcodes.DUP)
+                            super.visitMethodInsn(Opcodes.INVOKEVIRTUAL, requestOwner, SET_COUNTER, '()V', false)
+                            super.visitInsn(Opcodes.SWAP)
+                        }
+                        super.visitMethodInsn(opcode, owner, called, descriptor, itf)
+                    }
+
+                    @Override
+                    void visitMaxs(int maxStack, int maxLocals) {
+                        super.visitMaxs(maxStack + 1, maxLocals)
+                    }
+                }
+            }
+
+            @Override
+            void visitEnd() {
+                if (request) {
+                    def field = super.visitField(Opcodes.ACC_PRIVATE, COUNTER, STRING, null, null)
+                    def serializedName = field.visitAnnotation('Lcom/google/gson/annotations/SerializedName;', true)
+                    serializedName.visit('value', COUNTER)
+                    serializedName.visitEnd()
+                    field.visitEnd()
+
+                    def method = super.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_SYNTHETIC,
+                        SET_COUNTER, '()V', null, null)
+                    method.visitCode()
+                    method.visitVarInsn(Opcodes.ALOAD, 0)
+                    method.visitVarInsn(Opcodes.ALOAD, 0)
+                    if (status) {
+                        method.visitMethodInsn(Opcodes.INVOKEVIRTUAL, requestOwner,
+                            'getDigitizationReferenceNumber', '()' + STRING, false)
+                    } else {
+                        method.visitMethodInsn(Opcodes.INVOKEVIRTUAL, requestOwner, 'getSeInfo', '()L' + SE_INFO + ';', false)
+                        method.visitMethodInsn(Opcodes.INVOKEVIRTUAL, SE_INFO, 'getSeId', '()' + STRING, false)
+                    }
+                    method.visitVarInsn(Opcodes.ALOAD, 0)
+                    method.visitMethodInsn(Opcodes.INVOKEVIRTUAL, requestOwner, 'getWearableAppInstanceId', '()' + STRING, false)
+                    method.visitMethodInsn(Opcodes.INVOKESTATIC,
+                        'com/infineon/secora/wallet/domain/walletsdk/SecoraRequestCounters',
+                        status ? 'forStatus' : 'forPreparation', '(' + STRING + STRING + ')' + STRING, false)
+                    method.visitFieldInsn(Opcodes.PUTFIELD, requestOwner, COUNTER, STRING)
+                    method.visitInsn(Opcodes.RETURN)
+                    method.visitMaxs(3, 1)
+                    method.visitEnd()
+                }
+                super.visitEnd()
+            }
+        }
+    }
+}
+
+// Android targets below java.lang.Record support use the same generated value
+// semantics for these three vendor configuration/result models.
+abstract class SecoraRecordCompat implements AsmClassVisitorFactory<InstrumentationParameters.None> {
+    private static final String SUPPORT = 'com/szfission/wear/demo/pay/SecoraRecordSupport'
+
+    @Override
+    boolean isInstrumentable(ClassData data) {
+        data.className in [
+            'com.infineon.secora.ble.BleConnectConfig',
+            'com.infineon.secora.ble.exclusive.WearableExclusiveClaim',
+            'com.infineon.secora.wearable.util.CasdCertificates'
+        ]
+    }
+
+    @Override
+    ClassVisitor createClassVisitor(ClassContext context, ClassVisitor next) {
+        return new ClassVisitor(Opcodes.ASM9, next) {
+            @Override
+            void visit(int version, int access, String name, String signature, String parent, String[] interfaces) {
+                super.visit(version, access & ~Opcodes.ACC_RECORD, name, signature, 'java/lang/Object', interfaces)
+            }
+
+            @Override
+            RecordComponentVisitor visitRecordComponent(String name, String descriptor, String signature) {
+                return null
+            }
+
+            @Override
+            MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
+                return new MethodVisitor(Opcodes.ASM9, super.visitMethod(access, name, desc, signature, exceptions)) {
+                    @Override
+                    void visitMethodInsn(int opcode, String owner, String called, String descriptor, boolean itf) {
+                        super.visitMethodInsn(opcode, owner == 'java/lang/Record' ? 'java/lang/Object' : owner,
+                            called, descriptor, itf)
+                    }
+
+                    @Override
+                    void visitInvokeDynamicInsn(String called, String descriptor, Handle bootstrap, Object... args) {
+                        if (bootstrap.owner != 'java/lang/runtime/ObjectMethods') {
+                            super.visitInvokeDynamicInsn(called, descriptor, bootstrap, args)
+                            return
+                        }
+                        def objectType = 'Ljava/lang/Object;'
+                        def componentsType = 'Ljava/lang/String;'
+                        super.visitLdcInsn(args[1])
+                        switch (called) {
+                            case 'equals':
+                                super.visitMethodInsn(Opcodes.INVOKESTATIC, SUPPORT, 'valueEquals',
+                                    '(' + objectType + objectType + componentsType + ')Z', false)
+                                break
+                            case 'hashCode':
+                                super.visitMethodInsn(Opcodes.INVOKESTATIC, SUPPORT, 'valueHashCode',
+                                    '(' + objectType + componentsType + ')I', false)
+                                break
+                            case 'toString':
+                                super.visitMethodInsn(Opcodes.INVOKESTATIC, SUPPORT, 'valueToString',
+                                    '(' + objectType + componentsType + ')' + componentsType, false)
+                                break
+                            default: throw new GradleException("Unexpected SECORA record method: " + called)
+                        }
+                    }
+
+                    @Override
+                    void visitMaxs(int maxStack, int maxLocals) {
+                        super.visitMaxs(maxStack + 1, maxLocals)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// SDK 2.4.7 reads the ISD command and CA coordinates from the same properties.
+abstract class SecoraEnvironmentSelector implements AsmClassVisitorFactory<InstrumentationParameters.None> {
+    @Override
+    boolean isInstrumentable(ClassData data) {
+        return data.className == 'com.infineon.secora.wearable.cdcvm.CdcvmParameters'
+    }
+
+    @Override
+    ClassVisitor createClassVisitor(ClassContext context, ClassVisitor next) {
+        return new ClassVisitor(Opcodes.ASM9, next) {
+            @Override
+            MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
+                MethodVisitor method = super.visitMethod(access, name, desc, signature, exceptions)
+                if (name != 'read' || desc != '(Landroid/content/Context;)Ljava/util/Properties;') return method
+                return new MethodVisitor(Opcodes.ASM9, method) {
+                    @Override
+                    void visitInsn(int opcode) {
+                        if (opcode == Opcodes.ARETURN) {
+                            super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                                'com/szfission/wear/demo/pay/ChipEnvironment', 'applySelection',
+                                '(Ljava/util/Properties;)Ljava/util/Properties;', false)
+                        }
+                        super.visitInsn(opcode)
+                    }
+                }
+            }
+        }
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.instrumentation.transformClassesWith(SecoraEnvironmentSelector, InstrumentationScope.ALL) {}
+        variant.instrumentation.transformClassesWith(SecoraRecordCompat, InstrumentationScope.ALL) {}
+        variant.instrumentation.transformClassesWith(SecoraDeviceListAliases, InstrumentationScope.ALL) {}
+        variant.instrumentation.transformClassesWith(SecoraSequenceCounterCompat, InstrumentationScope.ALL) {}
+        variant.instrumentation.transformClassesWith(SecoraPrepSeCounterCompat, InstrumentationScope.ALL) {}
+    }
+}

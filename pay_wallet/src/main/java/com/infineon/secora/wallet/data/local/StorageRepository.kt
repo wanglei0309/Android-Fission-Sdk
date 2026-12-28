@@ -12,7 +12,7 @@ import android.content.Context
 import com.infineon.secora.wallet.MyApplication
 import com.infineon.secora.wallet.client.data.models.card.common.CardDetails
 import com.infineon.secora.wallet.client.data.models.common.CardList
-import com.infineon.secora.wallet.client.data.models.common.GetProvisionCardResponse
+import com.infineon.secora.wallet.client.data.models.common.FetchProvisionedCardsResponse
 import com.infineon.secora.wallet.client.util.AppDispatchers
 import com.infineon.secora.wallet.data.local.hostdb.HostCardCache
 import com.infineon.secora.wallet.data.local.preference.AppPreferenceStorage
@@ -79,6 +79,24 @@ object StorageRepository {
      */
     fun readBoolean(key: String): Boolean {
         return preferenceStorage.getPreferenceForBoolean(key = key)
+    }
+
+    /**
+     * Makes the BLE address stored for a wearable the selected device address.
+     *
+     * Does nothing when [seId] is null or blank, when no address is stored for it, or, with [onlyIfNoneSelected],
+     * when an address is already selected.
+     *
+     * @param seId Secure element ID of the wearable.
+     * @param onlyIfNoneSelected `true` to keep an address that is already selected.
+     */
+    fun selectStoredBleAddress(seId: String?, onlyIfNoneSelected: Boolean = false) {
+        val id = seId?.trim().orEmpty()
+        if (id.isEmpty()) return
+        val address = readString(PreferenceKey.bleAddressKey(id)).trim()
+        if (address.isEmpty()) return
+        if (onlyIfNoneSelected && readString(PreferenceKey.SELECTED_DEVICE_ADDRESS).isNotBlank()) return
+        saveString(PreferenceKey.SELECTED_DEVICE_ADDRESS, address)
     }
 
     /**
@@ -182,7 +200,7 @@ object StorageRepository {
     suspend fun saveProvisionedCardsToLocalDb(
         context: Context,
         paymentAppInstanceId: String,
-        response: GetProvisionCardResponse?
+        response: FetchProvisionedCardsResponse?
     ) = withContext(AppDispatchers.IO) {
         HostCardCache.saveProvisionResponse(context, paymentAppInstanceId, response)
     }

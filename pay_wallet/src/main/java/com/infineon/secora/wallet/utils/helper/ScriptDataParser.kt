@@ -47,6 +47,12 @@ object ScriptDataParser {
         return secondNormalized?.toByteArray(Charsets.UTF_8)
     }
 
+    /**
+     * Decodes a Base64 string to UTF-8 text.
+     *
+     * @param value Base64 encoded text.
+     * @return The decoded UTF-8 string, or null if decoding fails.
+     */
     private fun decodeBase64ToString(value: String): String? {
         return try {
             String(Base64.decode(value.trim(), Base64.DEFAULT), Charsets.UTF_8)
@@ -58,6 +64,13 @@ object ScriptDataParser {
         }
     }
 
+    /**
+     * Parses decoded text as JSON and returns it as a JSON object string.
+     *
+     * @param decoded Decoded text that should hold a JSON object or array.
+     * @return JSON object string (an array root is wrapped under the APDU list key), or null if the text is not a
+     *   JSON object or array.
+     */
     private fun normalizeJson(decoded: String): String? {
         return try {
             when (val parsed = JSONTokener(decoded.trim()).nextValue()) {

@@ -687,6 +687,11 @@ open class PinEntryEditText : AppCompatEditText {
      * Interface definition for a callback to be invoked when the PIN has been fully entered.
      */
     fun interface OnPinEnteredListener {
+        /**
+         * Called when the user has finished entering the PIN.
+         *
+         * @param str The PIN that was entered.
+         */
         fun onPinEntered(str: CharSequence?)
     }
 

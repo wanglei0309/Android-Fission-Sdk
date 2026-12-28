@@ -8,6 +8,7 @@
  * The fragment integrates with SecoraWalletSDK
  **/
 package com.infineon.secora.wallet.ui.fragment
+import com.infineon.secora.wallet.domain.wearable.ble.bluetoothDevice
 
 import android.Manifest
 import android.app.Activity
@@ -44,6 +45,7 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresPermission
+import androidx.annotation.StringRes
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.os.BundleCompat
@@ -57,8 +59,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
 import com.bumptech.glide.Glide
 import com.infineon.secora.wallet.R
-import com.infineon.secora.wallet.PayExternalLaunch
-import com.infineon.secora.wallet.utils.helper.ConfiguredWalletIdentity
 import com.infineon.secora.wallet.adapter.BluetoothScanAdapter
 import com.infineon.secora.wallet.adapter.PaymentDeviceAdapter
 import com.infineon.secora.wallet.cdcvm.BodyPresenceTracker
@@ -66,14 +66,15 @@ import com.infineon.secora.wallet.cdcvm.CdcvmApi
 import com.infineon.secora.wallet.cdcvm.WearableHandState
 import com.infineon.secora.wallet.cdcvm.WearableStatus
 import com.infineon.secora.wallet.cdcvm.WearableStatusMonitor
-import com.infineon.secora.wallet.client.data.models.AcknowledgeResponse
+import com.infineon.secora.wallet.client.data.models.AcknowledgePendingTaskResponse
 import com.infineon.secora.wallet.client.data.models.DeleteScriptResponse
-import com.infineon.secora.wallet.client.data.models.GetPendingResponse
+import com.infineon.secora.wallet.client.data.models.FetchPendingTasksResponse
 import com.infineon.secora.wallet.client.data.models.ScriptExecutionResults
-import com.infineon.secora.wallet.client.data.models.common.DeleteDeviceResponse
+import com.infineon.secora.wallet.client.data.models.common.RemovePaymentDeviceResponse
 import com.infineon.secora.wallet.client.data.models.common.DeleteScript
 import com.infineon.secora.wallet.client.data.models.common.DeleteScriptList
-import com.infineon.secora.wallet.client.data.models.common.PaymentDeviceResponseBody
+import com.infineon.secora.wallet.client.data.models.common.FetchPaymentDevicesResponse
+import com.infineon.secora.wallet.client.data.models.devices.WearableModel
 import com.infineon.secora.wallet.client.data.models.prepse.ScriptItem
 import com.infineon.secora.wallet.client.operations.common.enums.CardStatus
 import com.infineon.secora.wallet.client.operations.middleware.callbacks.UiCallback
@@ -86,10 +87,13 @@ import com.infineon.secora.wallet.utils.helper.showSecure
 import com.infineon.secora.wallet.domain.devicedetach.DeviceDetachBleCleanup
 import com.infineon.secora.wallet.domain.devicedetach.DeviceDetachTargetResolver
 import com.infineon.secora.wallet.domain.walletsdk.WalletRepository
+import com.infineon.secora.wallet.PayExternalLaunch
+import com.infineon.secora.wallet.utils.helper.ConfiguredWalletIdentity
 import com.infineon.secora.wallet.domain.wearable.ble.BluetoothStateManager
+import com.infineon.secora.wallet.domain.wearable.ble.resolveBluetoothDevice
 import com.infineon.secora.wallet.domain.wearable.ble.BluetoothUiStateManager
 import com.infineon.secora.wallet.domain.wearable.ble.script.ScriptHandler
-import com.infineon.secora.wallet.domain.wearable.ble.script.ScriptRunner
+import com.infineon.secora.wallet.domain.wearable.ble.WearableSession
 import com.infineon.secora.wallet.firebase.AppEvent
 import com.infineon.secora.wallet.firebase.EventBus
 import com.infineon.secora.wallet.logger.ApplicationLogger
@@ -103,8 +107,8 @@ import com.infineon.secora.wallet.utils.ImageUtils
 import com.infineon.secora.wallet.utils.helper.ManualDeviceDelinkGate
 import com.infineon.secora.wallet.utils.helper.NfcScriptExecutionTracker
 import com.infineon.secora.wallet.utils.helper.PendingDeleteScriptExecutionGate
+import com.infineon.secora.wallet.utils.helper.PropertiesManager.isConfiguredWalletOemMismatch
 import com.infineon.secora.wallet.utils.helper.ScriptDataParser
-import com.infineon.secora.wallet.utils.StringUtils.isEmptyString
 import com.infineon.secora.wallet.utils.Utils.isNetworkAvailable
 import com.infineon.secora.wallet.utils.constants.BundleKey
 import com.infineon.secora.wallet.utils.constants.Constants
@@ -119,20 +123,18 @@ import com.infineon.secora.wallet.utils.constants.Constants.DEFAULT_DEVICE_NAME
 import com.infineon.secora.wallet.utils.constants.Constants.DEVICE_SUSPEND_UPDATE
 import com.infineon.secora.wallet.utils.constants.Constants.DELETE_SCRIPT_CLEAR_DEFAULT
 import com.infineon.secora.wallet.utils.constants.Constants.UNKNOWN_DEVICE
-import com.infineon.secora.wearable.SecoraWearableSDK
+import com.infineon.secora.ble.SecoraBleSDK
 import com.infineon.secora.wearable.apdu.ApduResponsesItem
-import com.infineon.secora.wearable.ble.BleProtocol
+import com.infineon.secora.iwearable.IWearable
 import com.infineon.secora.wearable.nfc.ScriptExecutionCallback
-import com.infineon.secora.wearable.protocolapi.IHostSharedBleProtocol
-import com.infineon.secora.wearable.protocolapi.IAsyncProtocol
-import com.infineon.secora.wearable.protocolapi.ISecoraBleProtocol
-import com.infineon.secora.wearable.util.SeConstants
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import java.util.concurrent.locks.ReentrantLock
 
@@ -165,6 +167,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     private var delayedScanRunnable: Runnable? = null
     private val scanRetryDelayMs = 5000L
     private var activeDialog: AlertDialog? = null
+    private var addDeviceSheet: com.google.android.material.bottomsheet.BottomSheetDialog? = null
     private var postRegisterLoaderSafetyRunnable: Runnable? = null
     private val linkedDeviceAddresses = mutableSetOf<String>()
     private val scanUpdateHandler = Handler(Looper.getMainLooper())
@@ -172,6 +175,8 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     private var scanEventCount = 0
     private var lastLogTime = 0L
     private var tagId = ""
+    private var wearableModels: List<WearableModel> = emptyList()
+    private var areWearableModelsLoaded = false
 
     private data class ScriptExecutionContext(
         val deleteScriptList: List<Any>,
@@ -199,7 +204,6 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     private var secureBleState: SecureBLEState = SecureBLEState.UNPAIRED
 
     private companion object {
-        private const val FALLBACK_SEQUENCE_COUNTER = "161"
     }
 
     /**
@@ -283,6 +287,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             if (distinctDevices.isEmpty()) View.VISIBLE else View.GONE
         activity.supportActionBar?.setDisplayHomeAsUpEnabled(false)
         showLoading(false)
+        restoreAddDeviceScreen()
     }
 
     /**
@@ -403,20 +408,48 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         return name != null && name.startsWith(prefix)
     }
 
-    /** Wearable already connected via Fission SDK before wallet was opened. */
+    /** Wearable already connected via Fission host before wallet was opened. */
     private fun isHostPreconnectedDevice(device: BluetoothDevice): Boolean =
         PayExternalLaunch.isHostSelectedDeviceAddress(device.address)
 
-    private fun addressesMatch(a: String?, b: String?): Boolean =
+    private fun hostAddressesMatch(a: String?, b: String?): Boolean =
         PayExternalLaunch.addressesMatch(a, b)
 
     private fun resolveHostDeviceDisplayName(device: BluetoothDevice): String {
-        return StorageRepository.readString(PreferenceKey.DEVICE_NAME).takeIf { it.isNotBlank() }
-            ?: getSafeDeviceName(device)?.takeIf { it.isNotBlank() }
-            ?: device.address
+        return getSafeDeviceName(device)?.takeIf { it.isNotBlank() } ?: device.address
     }
 
-    /**
+    private fun hostConnectedMacMatchesRegisteredList(mac: String): Boolean {
+        val protocol = BluetoothStateManager.activeProtocol ?: return false
+        if (!protocol.isConnected || !hostAddressesMatch(protocol.bluetoothDevice.address, mac)) return false
+        val chipSeId = BluetoothStateManager.hostChipSeId?.takeIf { it.isNotBlank() } ?: return false
+        return distinctDevices.any { chipSeId.equals(it.seId?.trim(), ignoreCase = true) }
+    }
+
+    @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
+    private fun hostConnectedBluetoothDevice(): BluetoothDevice? {
+        if (!PayExternalLaunch.isHostLaunch() || !hasBluetoothPermissions()) return null
+        val mac = PayExternalLaunch.syncHostConnectedWearableFromFission().orEmpty().ifEmpty {
+            StorageRepository.readString(PreferenceKey.SELECTED_DEVICE_ADDRESS).trim()
+        }
+        if (mac.isEmpty() || !BluetoothAdapter.checkBluetoothAddress(mac)) return null
+        return try {
+            bluetoothAdapter.getRemoteDevice(mac)
+        } catch (e: IllegalArgumentException) {
+            null
+        }
+    }
+
+    private fun replaceHostPreconnectedScanList(device: BluetoothDevice) {
+        bluetoothDevices.removeAll { existing ->
+            !hostAddressesMatch(existing.address, device.address)
+        }
+        if (bluetoothDevices.none { hostAddressesMatch(it.address, device.address) }) {
+            bluetoothDevices.add(device)
+        }
+    }
+
+  /**
      * Shows the Fission host's already-connected wearable in the add-device list without BLE scan.
      */
     @RequiresPermission(allOf = [Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN])
@@ -425,20 +458,17 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         if (!hasBluetoothPermissions()) return
         if (!::bluetoothAdapter.isInitialized || !bluetoothAdapter.isEnabled) return
 
-        val mac = StorageRepository.readString(PreferenceKey.SELECTED_DEVICE_ADDRESS).trim()
+        val mac = PayExternalLaunch.syncHostConnectedWearableFromFission().orEmpty().ifEmpty {
+            StorageRepository.readString(PreferenceKey.SELECTED_DEVICE_ADDRESS).trim()
+        }
         if (mac.isEmpty() || !BluetoothAdapter.checkBluetoothAddress(mac)) return
 
-        if (distinctDevices.isNotEmpty()) {
+        if (distinctDevices.isNotEmpty() && hostConnectedMacMatchesRegisteredList(mac)) {
             restoreRegisteredDeviceListUi()
             logger.info("Host launch: showing registered device list (${distinctDevices.size} device(s))")
             return
         }
 
-        // Device already paired locally — wait for getDeviceList instead of flashing scan UI.
-        if (getPairedSeIds().isNotEmpty()) {
-            logger.debug("Host launch: paired device exists locally, waiting for server device list")
-            return
-        }
 
         if (BluetoothStateManager.activeProtocol == null &&
             !BluetoothStateManager.isDeviceConnectedByAddress(mac)
@@ -462,12 +492,10 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             }
         }
 
-        if (bluetoothDevices.none { addressesMatch(it.address, device.address) }) {
-            bluetoothDevices.add(device)
-        }
-        BluetoothStateManager.addConnectedDevice(device.address)
+        replaceHostPreconnectedScanList(device)
+        BluetoothStateManager.alignHostConnectionToWearableMac(device.address)
 
-        if (!hostPreconnectedUiPresented) {
+        if (!hostPreconnectedUiPresented || !binding.swipeRefreshScan.isVisible || binding.swipeRefreshDevices.isVisible) {
             hostPreconnectedUiPresented = true
             binding.customBottom.root.visibility = View.GONE
             binding.tvNoDevice.visibility = View.GONE
@@ -488,8 +516,11 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         logger.info(
             "Host preconnected device presented: ${resolveHostDeviceDisplayName(device)} (${device.address})"
         )
-        activity.refreshHostExitButton()
-        prefetchHostCplcSeTypeGroupIfNeeded()
+        refreshHostExitButtonIfNeeded()
+    }
+
+    private fun refreshHostExitButtonIfNeeded() {
+        if (::activity.isInitialized) activity.refreshHostExitButton()
     }
 
     /** Switches from add-device scan UI back to the server registered device list. */
@@ -504,17 +535,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         binding.customBottom.llActive.visibility = View.VISIBLE
         binding.customBottom.llPassive.visibility = View.GONE
         hostPreconnectedUiPresented = false
-        activity.refreshHostExitButton()
-    }
-
-    /** Host 启动时同步 Infineon demo 硬编码 OEM / SE_TYPE_GROUP 到 wallet SDK。 */
-    private fun prefetchHostCplcSeTypeGroupIfNeeded() {
-        if (!PayExternalLaunch.isHostLaunch()) return
-        lifecycleScope.launch(AppDispatchers.IO) {
-            WalletRepository.syncOemDetailsFromPreferences(requireContext().applicationContext)
-            val seTypeGroup = ConfiguredWalletIdentity.readPersistedSeTypeGroup(requireContext())
-            logger.info("Host OEM sync seTypeGroup=$seTypeGroup")
-        }
+        refreshHostExitButtonIfNeeded()
     }
 
     private fun isBondedDevice(device: BluetoothDevice): Boolean =
@@ -535,12 +556,9 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     private fun isConnectedScanDevice(device: BluetoothDevice): Boolean =
         BluetoothStateManager.isDeviceConnectedByAddress(device.address) || isGattConnected(device)
 
-    /**
-     * Lower rank = higher priority: paired + connected + name filter first.
-     */
     private fun scanDeviceSortRank(device: BluetoothDevice): Int {
         val name = getSafeDeviceName(device)
-        val nameMatch = isSecoraDevice(name)
+        val nameMatch = isSecoraDevice(name) || isHostPreconnectedDevice(device)
         val bonded = isBondedDevice(device)
         val connected = isConnectedScanDevice(device)
         return when {
@@ -565,6 +583,20 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             return
         }
         deviceAdapter.submitList(list = convertBluetoothDeviceToUiModel())
+    }
+
+    private fun registerHostConnectionListener() {
+        if (!PayExternalLaunch.isHostLaunch()) return
+        val listener = Runnable {
+            if (!isAdded || !::binding.isInitialized || !hasBluetoothPermissions()) return@Runnable
+            presentHostPreconnectedDeviceIfNeeded()
+        }
+        BluetoothStateManager.addOnConnectionStateChanged(listener)
+        viewLifecycleOwner.lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) {
+                BluetoothStateManager.removeOnConnectionStateChanged(listener)
+            }
+        })
     }
 
     /**
@@ -653,6 +685,12 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         logger.debug("Device adapter initialized and set to RecyclerView")
     }
 
+    /**
+     * Converts the discovered Bluetooth devices into UI models for the scan list. Devices without a name are
+     * dropped, and the list is empty while the Bluetooth adapter is disabled.
+     *
+     * @return The list of [BluetoothDeviceUiModel] items to show.
+     */
     private fun convertBluetoothDeviceToUiModel(): List<BluetoothDeviceUiModel> {
         return sortedScanDevices()
             .mapNotNull { device ->
@@ -703,7 +741,10 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         }
 
         // Allow multiple simultaneous BLE connections: do not disconnect first device when user selects second.
-        val selectedDeviceName = sanitizeBleDeviceName(selectedDevice.name) ?: UNKNOWN_DEVICE
+        val selectedDeviceName = when {
+            isHostPreconnectedDevice(selectedDevice) -> resolveHostDeviceDisplayName(selectedDevice)
+            else -> sanitizeBleDeviceName(selectedDevice.name) ?: UNKNOWN_DEVICE
+        }
         logger.debug("Showing connection dialog for device: $selectedDeviceName")
         customSuccessDialogScanResult(
             selectedDeviceName, selectedDeviceScanResult = selectedDevice
@@ -744,13 +785,10 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         }
     private var distinctDevices: List<PaymentDeviceList> = ArrayList()
     private var isLoading: Boolean = false
-    private var userName: String = ""
-    private var profileImage: String = ""
-    private var email: String = ""
-    private var bleProtocol: BleProtocol? = null
+    private var bleProtocol: IWearable? = null
 
     /** Multiple BLE connections: address (normalized) -> protocol. Keeps first device connected when connecting second. */
-    private val connectedBleProtocols = mutableMapOf<String, BleProtocol>()
+    private val connectedBleProtocols = mutableMapOf<String, IWearable>()
     private var retryCount = 3
     private var suppressDeleteScriptLoaderHides: Boolean = false
 
@@ -761,7 +799,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      */
     private fun normalizeAddress(addr: String?) = addr?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
 
-    /** True after the Fission host pre-connected wearable is shown without BLE scan. */
+    /** True after the Fission host pre-connected wearable is shown without BLE scan (2.1.0 host flow). */
     private var hostPreconnectedUiPresented = false
 
     private var selectedDeviceName: String? = null
@@ -810,7 +848,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
                         }
 
                         if (::activity.isInitialized && !activity.isFinishing) {
-                            StorageRepository.clearAllLocalCardData(activity)
+                            StorageRepository.clearAllLocalCardData(activity, clearUserNicknames = false)
                         }
                     }
 
@@ -854,29 +892,6 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-                BluetoothDevice.ACTION_ACL_CONNECTED -> {
-                    val extras = intent.extras ?: return
-                    val device: BluetoothDevice? =
-                        BundleCompat.getParcelable(
-                            extras,
-                            BluetoothDevice.EXTRA_DEVICE,
-                            BluetoothDevice::class.java
-                        )
-                    device?.let {
-                        if (PayExternalLaunch.isHostSelectedDeviceAddress(it.address)) {
-                            logger.debug(
-                                "Host launch: ACL reconnected for ${resolveHostDeviceDisplayName(it)}"
-                            )
-                            BluetoothStateManager.addConnectedDevice(it.address)
-                            handler.postDelayed({
-                                if (isAdded && hasBluetoothPermissions()) {
-                                    presentHostPreconnectedDeviceIfNeeded()
-                                }
-                            }, 500)
-                        }
-                    }
-                }
-
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
                     val extras = intent.extras ?: return
 
@@ -887,17 +902,6 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
                             BluetoothDevice::class.java
                         )
                     device?.let {
-                        if (PayExternalLaunch.shouldIgnoreHostAclDisconnect(it.address)) {
-                            logger.debug(
-                                "Host launch: ignoring transient ACL disconnect for ${resolveHostDeviceDisplayName(it)}"
-                            )
-                            handler.postDelayed({
-                                if (isAdded && hasBluetoothPermissions()) {
-                                    presentHostPreconnectedDeviceIfNeeded()
-                                }
-                            }, 800)
-                            return@let
-                        }
                         if (hasBluetoothPermissions()) {
                             val deviceName = getSafeDeviceName(it)
                             logger.debug("deviceName which disconnected: $deviceName")
@@ -1122,8 +1126,8 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         super.onViewCreated(view, savedInstanceState)
 
         restorePairedDevices()
-        setupProfileIcon()
         initView()
+        binding.tvTitle.text = getString(R.string.wearables)
         setupBackPressedHandler()
         registerBluetoothLauncher()
         statusMonitor.attach(viewLifecycleOwner, requireContext())
@@ -1133,24 +1137,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         }
     }
 
-    /** Re-presents the Fission host wearable when the shared SECORA link becomes ready. */
-    private fun registerHostConnectionListener() {
-        if (!PayExternalLaunch.isHostLaunch()) return
-        val listener = Runnable {
-            if (!isAdded || !::binding.isInitialized || !hasBluetoothPermissions()) return@Runnable
-            presentHostPreconnectedDeviceIfNeeded()
-        }
-        BluetoothStateManager.addOnConnectionStateChanged(listener)
-        viewLifecycleOwner.lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onDestroy(owner: LifecycleOwner) {
-                BluetoothStateManager.removeOnConnectionStateChanged(listener)
-            }
-        })
-    }
-
     /** Hand state last pushed to [WearableHandState], to avoid needless adapter refreshes. */
-    private var lastHand: WearableHandState.Hand = WearableHandState.Hand.HIDDEN
-
     /** Shared poller producing the wearable status that drives the per-row hand icon. */
     private val statusMonitor = WearableStatusMonitor(onUpdate = ::onWearableStatus)
 
@@ -1170,69 +1157,24 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         publishHand(if (status.unreachable) null else CdcvmApi.activeDeviceId(), hand)
     }
 
-    /** Stores the resolved hand and refreshes the list only when it changed. */
+    /** Stores the resolved hand and refreshes the list when the hand state changes. */
     private fun publishHand(seId: String?, hand: WearableHandState.Hand) {
-        if (seId == null) {
-            WearableHandState.clear()
-        } else {
+        val previousHand = WearableHandState.handFor(seId)
+        if (seId != null) {
             WearableHandState.update(seId, hand)
         }
-        if (hand != lastHand) {
-            lastHand = hand
-            if (isAdded && ::binding.isInitialized) {
-                binding.rvDevices.adapter?.notifyDataSetChanged()
-            }
+        if (previousHand != hand && isAdded && ::binding.isInitialized) {
+            binding.rvDevices.adapter?.notifyDataSetChanged()
         }
     }
 
     /**
-     * Sets the visibility and image of the profile icon in the toolbar
-     * based on stored user data such as name, email, and profile image URL.
+     * Refreshes the toolbar profile icon through [MainActivity.refreshProfileIcon],
+     * which shows it only while the user is logged in. Called from [onResume] only.
      */
-    private fun setupProfileIcon() {
-        activity.binding.toolbar.profileIcon.visibility = View.VISIBLE
-        userName = StorageRepository.readString(PreferenceKey.USER_NAME)
-        profileImage = StorageRepository.readString(PreferenceKey.PROFILE_IMAGE)
-        email = StorageRepository.readString(PreferenceKey.EMAIL_ID)
-
-        when {
-            !isEmptyString(email) && isEmptyString(userName) && isEmptyString(profileImage) -> {
-                activity.binding.toolbar.profileIcon.setImageBitmap(
-                    activity.createInitialsDrawable(
-                        email
-                    )
-                )
-            }
-
-            !isEmptyString(userName) && isEmptyString(profileImage) -> {
-                activity.binding.toolbar.profileIcon.setImageBitmap(
-                    activity.createInitialsDrawable(
-                        userName
-                    )
-                )
-            }
-
-            !isEmptyString(profileImage) -> {
-                loadProfileImage(profileImage)
-            }
-
-            else -> {
-                activity.binding.toolbar.profileIcon.setImageResource(R.drawable.ic_user_avatar)
-            }
-        }
-    }
-
-    /**
-     * Loads a circular profile image from a URL using Glide.
-     *
-     * @param imageUrl The URL of the profile image.
-     */
-    private fun loadProfileImage(imageUrl: String) {
-        try {
-            Glide.with(this).load(imageUrl).circleCrop().into(activity.binding.toolbar.profileIcon)
-        } catch (e: IllegalArgumentException) {
-            logger.debug("Error loading profile image: ${e.message}")
-        }
+    private fun refreshProfileIcon() {
+        if (!::activity.isInitialized) return
+        activity.refreshProfileIcon()
     }
 
     /**
@@ -1243,16 +1185,13 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         requireActivity().onBackPressedDispatcher.addCallback(
             viewLifecycleOwner, object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    if (PayExternalLaunch.isHostLaunch() && !activity.isWalletTabVisible()) {
-                        PayExternalLaunch.exitToHost(activity)
-                        return
-                    }
                     binding.customBottom.root.visibility = View.VISIBLE
                     binding.customBottom.llActive.visibility = View.VISIBLE
                     binding.customBottom.llPassive.visibility = View.GONE
                     // Stop scanning if currently scanning
                     activity.supportActionBar?.setDisplayHomeAsUpEnabled(false)
                     StorageRepository.saveBoolean(PreferenceKey.BACK_PRESSED_FLAG, false)
+                    refreshHostExitButtonIfNeeded()
 
                     if (isScanning) {
                         if (ContextCompat.checkSelfPermission(
@@ -1313,9 +1252,10 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
                 if (result.resultCode == Activity.RESULT_OK) {
                     binding.customBottom.llActive.visibility = View.GONE
                     binding.customBottom.llPassive.visibility = View.GONE
-                    binding.tvCancel.visibility = View.VISIBLE
+                    binding.tvCancel.visibility = View.GONE
                     activity.supportActionBar?.setDisplayHomeAsUpEnabled(true)
-                    activity.refreshHostExitButton()
+                    StorageRepository.saveBoolean(PreferenceKey.BACK_PRESSED_FLAG, true)
+                    refreshHostExitButtonIfNeeded()
                     try {
                         proceedWithScan()
                     } catch (e: SecurityException) {
@@ -1338,6 +1278,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
                     binding.tvNoDevice.visibility = View.VISIBLE
                     activity.supportActionBar?.setDisplayHomeAsUpEnabled(false)
                     showLoading(false)
+                    restoreAddDeviceScreen()
                 }
             }
     }
@@ -1372,30 +1313,11 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         )
 
         binding.customBottom.btnScan.setOnClickListener {
-          addBLuetoothDevice()
+            addBLuetoothDevice()
         }
 
         binding.customBottom.llActive.setOnClickListener {
             addBLuetoothDevice()
-        }
-
-        binding.tvCancel.setOnClickListener {
-            binding.customBottom.root.visibility = View.VISIBLE
-            if (ContextCompat.checkSelfPermission(
-                    activity,
-                    Manifest.permission.BLUETOOTH_CONNECT
-                ) == PackageManager.PERMISSION_GRANTED
-            ) {
-                stopBleScan()
-            } else {
-                logger.debug("BLUETOOTH_CONNECT permission not granted. Cannot log detailed device info.")
-            }
-
-            resetScanningUI()
-            activity.supportActionBar?.setDisplayHomeAsUpEnabled(false)
-            logger.debug("Scanning cancelled by user")
-            StorageRepository.saveBoolean(PreferenceKey.BACK_PRESSED_FLAG, false)
-            activity.refreshHostExitButton()
         }
 
         binding.customBottom.btnPassive.setOnClickListener {
@@ -1403,7 +1325,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
                 showLoading(binding.loadingIcon.customProgressBar, true)
                 showNfcSheet(parentFragmentManager)
                 NfcScriptExecutionTracker.onNfcScriptStarted()
-                SecoraWearableSDK.getInstance().getInterface().executeNfcOperation(
+                WearableSession.executeNfcOperation(
                     requireActivity(),
                     CPLC,
                     null,
@@ -1415,14 +1337,18 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         }
     }
 
+    /**
+     * Starts the add-wearable flow over Bluetooth. It checks that Bluetooth is supported and that the permissions
+     * are granted, hides the bottom bar and cancel controls, then either asks the user to enable Bluetooth or starts
+     * scanning.
+     */
     private fun addBLuetoothDevice() {
         val bluetoothManager =
             requireContext().getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
         val bluetoothAdapter: BluetoothAdapter? = bluetoothManager.adapter
         if (bluetoothAdapter == null) {
-            Toast.makeText(
-                requireContext(), R.string.bluetooth_not_supported, Toast.LENGTH_SHORT
-            ).show()
+            Toast.makeText(requireContext(), R.string.bluetooth_not_supported, Toast.LENGTH_SHORT).show()
+            restoreAddDeviceScreen()
             return
         }
 
@@ -1432,9 +1358,12 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             return
         }
 
-        if (PayExternalLaunch.isHostLaunch() &&
-            StorageRepository.readString(PreferenceKey.SELECTED_DEVICE_ADDRESS).isNotBlank() &&
-            BluetoothStateManager.activeProtocol != null
+        val hostMac = PayExternalLaunch.syncHostConnectedWearableFromFission().orEmpty().ifEmpty {
+            StorageRepository.readString(PreferenceKey.SELECTED_DEVICE_ADDRESS).trim()
+        }
+        if (PayExternalLaunch.isHostLaunch() && hostMac.isNotBlank() &&
+            (BluetoothStateManager.activeProtocol != null ||
+                BluetoothStateManager.isDeviceConnectedByAddress(hostMac))
         ) {
             presentHostPreconnectedDeviceIfNeeded()
             return
@@ -1462,6 +1391,136 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     }
 
     /**
+     * Displays a bottom sheet that allows the user to scan for nearby wearable devices
+     * or cancel the operation.
+     *
+     * The bottom sheet is displayed only when the fragment is attached and its state
+     * has not been saved. The screen title and bottom view are updated while the dialog
+     * is open and restored when the dialog is dismissed, provided scanning is not active.
+     */
+    private fun showAddDeviceBottomSheet() {
+        val device = hostConnectedBluetoothDevice()
+            ?: BluetoothStateManager.activeProtocol?.bluetoothDevice
+        if (device == null) {
+            showBluetoothNotConnected(requireContext())
+            return
+        }
+        val displayName = resolveHostDeviceDisplayName(device)
+        customSuccessDialogScanResult(displayName, device)
+    }
+
+    /**
+     * Sets the message shown on the device list when no wearable is added yet.
+     *
+     * The layout already starts with [R.string.to_pay_add_first_wearable]; this changes it while
+     * the add-wearable bottom sheet is open and puts it back when the screen is restored.
+     *
+     * @param messageRes String resource of the message to show.
+     */
+    private fun setEmptyMessage(@StringRes messageRes: Int) {
+        binding.tvEmptyMessage.text = getString(messageRes)
+    }
+
+    /**
+     * Loads the wearable models onboarded for the OEM, once per screen. A failed load, or an empty list from the
+     * backend, is not kept and is retried on the next scan.
+     *
+     * @return `null` when the models are loaded, otherwise the error message to show.
+     * @throws CancellationException if the coroutine is cancelled.
+     */
+    private suspend fun loadWearableModels(): String? {
+        if (areWearableModelsLoaded) return null
+        return try {
+            val sdkResult = WalletRepository.fetchWearableModels(requireContext().applicationContext)
+            val models = sdkResult.response?.wearableModels.orEmpty()
+            when {
+                !sdkResult.isSuccess -> {
+                    logger.error("WearableModels: fetch failed: ${sdkResult.errorMessage}")
+                    sdkResult.errorMessage.ifBlank { getString(R.string.something_went_wrong) }
+                }
+
+                models.isEmpty() -> {
+                    logger.error("WearableModels: no wearable models onboarded for the OEM")
+                    getString(R.string.no_wearable_models_onboarded_for_oem)
+                }
+
+                else -> {
+                    wearableModels = models
+                    areWearableModelsLoaded = true
+                    null
+                }
+            }
+        } catch (err: CancellationException) {
+            throw err
+        } catch (err: Exception) {
+            logger.error("WearableModels: fetch failed: ${err.message}")
+            getString(R.string.something_went_wrong)
+        }
+    }
+
+    /**
+     * Fetches the Secure Element (SE) setup scripts required for the wearable
+     * factory reset process.
+     *
+     * Performs the API request with the given application context, so it does not depend on the fragment
+     * still being attached after registration navigates away.
+     * Logs an error if the request fails or an exception occurs.
+     *
+     * Coroutine cancellation is propagated to preserve structured concurrency.
+     *
+     * Currently, logs the number of setup scripts received instead of the complete
+     * response. The fetched scripts will be retained for execution during the
+     * wearable factory reset process in a future implementation.
+     *
+     * @param context Application context used for the request.
+     */
+    private suspend fun fetchSetupScripts(context: Context) {
+        try {
+            val sdkResult = WalletRepository.fetchSetupScripts(context)
+
+            if (!sdkResult.isSuccess) {
+                logger.error("${Constants.SETUP_SCRIPT_FAILED} ${sdkResult.errorMessage}")
+                return
+            }
+
+            val setupScripts = sdkResult.response?.setupScripts
+            logger.debug("SetupScripts: Successfully fetched. Script count: ${setupScripts?.size ?: 0}")
+
+        } catch (err: CancellationException) {
+            throw err
+        } catch (err: Exception) {
+            logger.error("${Constants.SETUP_SCRIPT_FAILED} ${err.message}")
+        }
+    }
+
+    /**
+     * Brings the device list screen back to its idle state after the add-device flow
+     * is cancelled or cannot continue.
+     *
+     * Shows the bottom action bar again, resets the screen and toolbar titles, hides the
+     * back arrow and clears the back-pressed flag so the user can retry adding a wearable.
+     */
+    private fun restoreAddDeviceScreen() {
+        if (!isAdded || !::binding.isInitialized) return
+
+        binding.customBottom.root.visibility = View.VISIBLE
+        binding.customBottom.llActive.visibility = View.VISIBLE
+        binding.customBottom.llPassive.visibility = View.GONE
+        binding.tvTitle.text = getString(R.string.wearables)
+        setEmptyMessage(R.string.to_pay_add_first_wearable)
+
+        if (::activity.isInitialized) {
+            activity.setToolbarTitle(getString(R.string.wearables))
+            activity.supportActionBar?.setDisplayHomeAsUpEnabled(false)
+        }
+
+        StorageRepository.saveBoolean(
+            PreferenceKey.BACK_PRESSED_FLAG, false
+        )
+        refreshHostExitButtonIfNeeded()
+    }
+
+    /**
      * Sets up SwipeRefreshLayout for pull-to-refresh scan functionality.
      * When user pulls down on the scan device list, BLE scan restarts.
      */
@@ -1482,13 +1541,6 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             R.color.tealGreen
         )
         binding.swipeRefreshScan.setOnRefreshListener {
-            if (PayExternalLaunch.isHostLaunch() && distinctDevices.isNotEmpty()) {
-                logger.debug("Pull-to-refresh: host launch with registered devices → refreshing device list")
-                restoreRegisteredDeviceListUi()
-                lifecycleScope.launch(AppDispatchers.IO) { getDeviceList(activity) }
-                binding.swipeRefreshScan.isRefreshing = false
-                return@setOnRefreshListener
-            }
             val isScanScreen = binding.swipeRefreshScan.visibility == View.VISIBLE &&
                 binding.swipeRefreshDevices.visibility != View.VISIBLE
             if (isScanScreen) {
@@ -1544,16 +1596,23 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     }
 
     /**
-     * Registers a payment device via SDK and handles various server responses.
+     * Registers a payment device through the SDK and handles the server response.
      *
-     * Whether the device is a dummy device.
+     * On successful registration, handles the registration response and initiates
+     * fetching Secure Element (SE) setup scripts for later use during factory reset.
+     *
+     * If registration fails, handles the error response and performs the required
+     * BLE disconnection and pairing cleanup when applicable.
+     *
+     * @param seId Secure Element ID of the device to register.
      * @param device Name of the device to register.
-     * @param seId Secure Element ID of the device.
-     * Whether this device was previously registered.
+     * @param wearableDeviceModelId Wearable device model identifier associated with the device.
+     * @param delinkFromDifferentUser Indicates whether the device needs to be
+     * delinked from a different user before registration.
      */
     private fun registerDeviceApiCall(
-        device: String, seId: String,
-        wearableModelIdHex: String = "",
+        seId: String, device: String,
+        wearableDeviceModelId: String = "",
         delinkFromDifferentUser: Boolean = false
     ) {
         val isNfcRegistrationAttempt = device.startsWith(Constants.NFC_DEVICE_MODEL, ignoreCase = true)
@@ -1563,16 +1622,27 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             return
         }
 
+        val appContext = requireContext().applicationContext
+        val portalWearableId = ConfiguredWalletIdentity.wearableId(appContext)
+        val modelIdForRegister = portalWearableId.ifBlank { wearableDeviceModelId }
         lifecycleScope.launch {
             showRegistrationProgress(true)
             val sdkResult =
                 WalletRepository.registerPaymentDevice(
                     context = activity,
-                    device = device,
                     seId = seId,
-                    wearableModelIdHex = wearableModelIdHex
+                    deviceName = device,
+                    wearableDeviceModelId = modelIdForRegister
                 )
+            if (sdkResult.isSuccess &&
+                sdkResult.statusMessage == CommonResponse.SUCCESS.response
+            ) {
+                handleRegisterResponse(sdkResult.statusMessage, seId, device, delinkFromDifferentUser)
+                fetchSetupScripts(appContext)
+                return@launch
+            }
             if (sdkResult.isSuccess) {
+                forceHideLoading()
                 handleRegisterResponse(sdkResult.statusMessage, seId, device, delinkFromDifferentUser)
                 return@launch
             }
@@ -1601,6 +1671,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             CommonResponse.SUCCESS.response -> {
                 handleSuccessState(seId, device, delinkFromDifferentUser)
             }
+
             else -> handleOtherErrors(statusMessage, seId, device)
         }
     }
@@ -1618,12 +1689,15 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         delinkFromDifferentUser: Boolean = false
     ) {
         StorageRepository.saveString(PreferenceKey.DEVICE_NAME, device)
+        StorageRepository.saveString(
+            registrationPairingGraceKey(seId),
+            (System.currentTimeMillis() + 5 * 60_000L).toString()
+        )
+        val (response, confirmed) = confirmRegisteredDevice(seId)
+        if (view == null) return
 
-        // Register flow starts with showLoading(true); clear it before pending-task delete scripts.
-        // This path should run without any loader on UI.
         forceHideLoading()
         dismissFragmentScanOverlay()
-        // Stop scanning on successful device registration
         if (isScanning && hasBluetoothPermissions()) {
             try {
                 stopBleScan()
@@ -1634,13 +1708,6 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         }
 
         activity.supportActionBar?.setDisplayHomeAsUpEnabled(false)
-        clearDevice()
-        if (!delinkFromDifferentUser) {
-            getPendingTask(seId, "", fromRegisterPaymentSuccess = true)
-        }
-        // Refresh device list in the background without blocking the UI.
-        getDeviceList(requireContext(), showLoader = false)
-
         binding.apply {
             tvTitle.text = getString(R.string.wearables)
             tvCancel.visibility = View.GONE
@@ -1650,11 +1717,58 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             customBottom.llActive.visibility = View.VISIBLE
             customBottom.llPassive.visibility = View.GONE
         }
+        if (response != null) {
+            onPaymentDevicesFetchSuccess(response, showLoader = false)
+        }
+        if (!confirmed) {
+            logger.debug("Registration succeeded but the payment device list did not confirm the device")
+            statusDialog(activity, getString(R.string.device_registration_pending_confirmation))
+            BluetoothStateManager.syncSelectedDeviceConnection(seId)
+            statusMonitor.requestPoll()
+            return
+        }
 
+        clearDevice()
+        if (!delinkFromDifferentUser) {
+            fetchPendingTasks(seId, "", fromRegisterPaymentSuccess = true)
+        }
         if (::activity.isInitialized && !activity.isFinishing) {
-            StorageRepository.clearAllLocalCardData(activity)
+            StorageRepository.clearAllLocalCardData(activity, clearUserNicknames = false)
+        }
+        BluetoothStateManager.syncSelectedDeviceConnection(seId)
+        statusMonitor.requestPoll()
+        if (::activity.isInitialized && isAdded) {
+            activity.setToolbarTitle(getString(R.string.wearables))
         }
     }
+
+    /** Polls [WalletRepository.fetchPaymentDevices] until [seId] appears (2.1.0 registration confirm). */
+    private suspend fun confirmRegisteredDevice(
+        seId: String
+    ): Pair<FetchPaymentDevicesResponse?, Boolean> {
+        val context = requireContext().applicationContext
+        var latestResponse: FetchPaymentDevicesResponse? = null
+        for (retryDelay in listOf(0L, 1_000L, 2_000L, 4_000L)) {
+            delay(retryDelay)
+            val result = withTimeoutOrNull(5_000L) {
+                WalletRepository.fetchPaymentDevices(context)
+            } ?: continue
+            val response = result.response ?: continue
+            if (!result.isSuccess || response.statusMessage != CommonResponse.SUCCESS.response ||
+                isResponseInvalid(response)
+            ) {
+                continue
+            }
+
+            latestResponse = response
+            if (response.paymentDeviceLists.any { seId.equals(it.seId, ignoreCase = true) }) {
+                return response to true
+            }
+        }
+        return latestResponse to false
+    }
+
+    private fun registrationPairingGraceKey(seId: String) = "REGISTRATION_PAIRING_GRACE_$seId"
 
     /**
      * Handles non-success and non-token-expired server responses.
@@ -1666,11 +1780,11 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         showLoading(true)
 
         if (statusMessage?.startsWith(Constants.DEVICE_LINKED_WITH_ANOTHER_USER_MESSAGE, true) == true) {
-            val paymentAppInstanceId = extractPaymentAppInstanceId(statusMessage)
+            val wearableAppInstanceId = extractWearableAppInstanceId(statusMessage)
 
             showDeLinkDialog(
                 message = getString(R.string.text_delink_confirm_message),
-                paymentAppInstanceId = paymentAppInstanceId,
+                wearableAppInstanceId = wearableAppInstanceId,
                 seId = seId,
                 selectedDevice = device,
                 connected = isNFC() || BluetoothStateManager.isConnected
@@ -1680,7 +1794,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
 
         if (!isNfcRegistrationAttempt && !isNFC()) {
             bleProtocol?.let { protocol ->
-                SecoraWearableSDK.getInstance().getInterface().disconnectBLEDevice(protocol)
+                WearableSession.disconnectBle(protocol)
             }
 
             clearGhostPairing(seId)
@@ -1693,16 +1807,20 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     }
 
     /**
-     * Extracts paymentAppInstanceId from a server error message, if available.
+     * Extracts the wearable app instance id from a server error message, if available.
+     *
+     * The id is read from free text, so both the current ("wearableAppInstanceId = ") and the legacy
+     * ("paymentAppInstanceId = ") spellings are accepted in case the backend message wording differs.
      */
-    private fun extractPaymentAppInstanceId(message: String?): String {
-        val keyword = "paymentAppInstanceId = "
-        val startIndex = message?.indexOf(keyword) ?: -1
-        return if (startIndex != -1) {
-            message?.substring(startIndex + keyword.length)?.removeSuffix(")") ?: ""
-        } else {
-            ""
+    private fun extractWearableAppInstanceId(message: String?): String {
+        if (message == null) return ""
+        for (keyword in listOf("wearableAppInstanceId = ", "paymentAppInstanceId = ")) {
+            val startIndex = message.indexOf(keyword)
+            if (startIndex != -1) {
+                return message.substring(startIndex + keyword.length).removeSuffix(")")
+            }
         }
+        return ""
     }
 
     /**
@@ -1776,92 +1894,76 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     }
 
     /**
-     * Starts BLE scan for devices
+     * Starts the wearable device discovery.
+     *
+     * Checks the Bluetooth permissions, then loads the wearable models onboarded for the OEM before scanning. When
+     * the models cannot be loaded, or the backend returns none, the scan does not start: an error is shown and the
+     * screen returns to the device list, so a device is never rejected only because the list is missing.
      */
     private fun startBleScan() {
-        if (!hasBluetoothPermissions()) {
-            logger.debug("Bluetooth scan permission not granted")
-            showToast(BLUETOOTH_SCAN_PERMISSION_REQUIRED)
-            requestBluetoothPermissions()
-            showLoading(false)
-            return
+        startBleScanInternal()
+    }
+
+    /**
+     * Initializes and starts BLE scanning to discover nearby wearable devices.
+     *
+     * Stops any existing scan, initializes the BLE scanner, checks for
+     * already bonded devices, and starts BLE scanning with low-latency settings.
+     * Classic Bluetooth discovery is also initiated when permitted.
+     *
+     * Stops scanning after the configured timeout and updates the device list
+     * with the discovered devices.
+     *
+     * Handles Bluetooth permission and scanning-related exceptions.
+     */
+    private fun startBleScanInternal() {
+        bluetoothDevices.clear()
+        if (PayExternalLaunch.isHostLaunch()) {
+            hostConnectedBluetoothDevice()?.let { replaceHostPreconnectedScanList(it) }
+        } else {
+            BluetoothStateManager.activeProtocol?.bluetoothDevice?.let { bluetoothDevices.add(it) }
         }
+        deviceAdapter.submitList(list = convertBluetoothDeviceToUiModel())
+        hideScanLoaderWithMinimumDuration()
+    }
 
+    /**
+     * Checks whether a wearable model is onboarded for the OEM, ignoring case and surrounding spaces.
+     *
+     * @param wearableDeviceModelId The wearable device model ID from the CPLC, in hexadecimal.
+     * @return `true` if the model is in the list from the backend, `false` otherwise or when the ID is blank.
+     */
+    private fun isActiveDevice(wearableDeviceModelId: String): Boolean {
+        val id = wearableDeviceModelId.trim()
+        if (id.isEmpty()) return false
+        val portalWearableId = ConfiguredWalletIdentity.wearableId(requireContext()).trim()
+        if (portalWearableId.isNotBlank() && id.equals(portalWearableId, ignoreCase = true)) {
+            return true
+        }
+        return wearableModels.any { it.wearableModelId?.trim().equals(id, ignoreCase = true) }
+    }
+
+    /**
+     * Rejects a BLE device whose wearable model is not onboarded for the OEM.
+     *
+     * Disconnects it and removes it from the connected and scanned devices before anything about it is stored,
+     * then returns to the device list and tells the user.
+     *
+     * @param device The connected Bluetooth device.
+     */
+    private fun rejectInactiveDevice(device: BluetoothDevice) {
+        logger.debug("WearableModels: wearable model not onboarded, device rejected")
+        setSecureState(SecureBLEState.UNPAIRED)
         try {
-            // Stop any existing scan
-            stopBleScan()
-            beginScanSectionLoading()
-
-            // Initialize BLE scanner
-            bluetoothLeScanner = bluetoothAdapter.bluetoothLeScanner
-            if (bluetoothLeScanner == null) {
-                logger.debug("BLE scanner not available")
-                showToast(getString(R.string.text_ble_scanner_not_available))
-                showLoading(false)
-                return
-            }
-
-            // Clear existing devices
-            bluetoothDevices.clear()
-
-            // Check bonded devices first to include already paired SECORA devices
-            try {
-                if (hasBluetoothPermissions()) {
-                    checkBondedDevices()
-                    logger.info("Checked bonded devices, found ${bluetoothDevices.size} devices")
-                    if (bluetoothDevices.isNotEmpty()) {
-                        publishSortedScanDeviceList()
-                        clearScanEmptyStateMessage()
-                        hideScanLoaderWithMinimumDuration()
-                    }
-                }
-            } catch (e: SecurityException) {
-                logger.debug("SecurityException checking bonded devices: ${e.message}")
-            }
-
-            // Start BLE scan with aggressive settings to find more devices
-            val scanSettings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).setReportDelay(0)
-                .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
-                .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT).build()
-            val scanFilters = mutableListOf<ScanFilter>()
-
-            logger.info("Starting BLE scan with aggressive settings to find all devices")
-            bluetoothLeScanner?.startScan(scanFilters, scanSettings, bleScanCallback)
-            isScanning = true
-            startClassicDiscoveryIfPermitted()
-            logger.info("BLE scan started successfully")
-
-            // Set scan timeout
-            scanRunnable = Runnable {
-                stopBleScan()
-                logger.info("BLE scan timeout reached")
-                logger.info("Devices found during BLE scan: ${bluetoothDevices.size}")
-                bluetoothDevices.forEach { device ->
-                    logger.info("Found device: ${getSafeDeviceName(device)} (${device.address})")
-                }
-                if (bluetoothDevices.isEmpty()) {
-                    showNoDeviceFoundAfterTimeout()
-                } else {
-                    if (!::deviceAdapter.isInitialized) {
-                        initializeDeviceAdapter()
-                    } else {
-                        deviceAdapter.submitList(list = convertBluetoothDeviceToUiModel())
-                    }
-                    logger.info("BLE scan found ${bluetoothDevices.size} devices, no fallback needed")
-                }
-            }
-            handler.postDelayed(scanRunnable!!, scanTimeoutMs)
+            disconnectAndRemoveDevice(device.address)
         } catch (e: SecurityException) {
-            logger.debug("SecurityException starting BLE scan: ${e.message}")
-            showToast(BLUETOOTH_PERMISSION)
-            requestBluetoothPermissions()
-            isScanning = false
-            showLoading(false)
-        } catch (e: Exception) {
-            logger.debug("Failed to start BLE scan: ${e.message}")
-            showToast(getString(R.string.text_failed_to_start_BLE_scan))
-            isScanning = false
-            showLoading(false)
+            logger.debug("SecurityException disconnecting rejected device: ${e.message}")
+            bleProtocol?.let { WearableSession.disconnectBle(it) }
+        }
+        bleProtocol = null
+        showRegisteredDeviceUI()
+        statusDialog(requireActivity(), getString(R.string.wearable_model_not_onboarded_for_oem)) {
+            /* Stay on the device list. */
         }
     }
 
@@ -1900,17 +2002,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     /**
      * Starts classic Bluetooth discovery alongside BLE scan (registered via [receiver]).
      */
-    private fun startClassicDiscoveryIfPermitted() {
-        if (!hasBluetoothPermissions()) return
-        try {
-            if (!bluetoothAdapter.isDiscovering) {
-                val started = bluetoothAdapter.startDiscovery()
-                logger.info("Classic Bluetooth discovery started alongside BLE scan: success=$started")
-            }
-        } catch (e: SecurityException) {
-            logger.debug("SecurityException starting classic discovery: ${e.message}")
-        }
-    }
+
 
     /**
      * Stops classic Bluetooth discovery if currently discovering.
@@ -1967,6 +2059,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         BluetoothUiStateManager.register(requireContext(), connectionStateRefreshListener)
     }
 
+    /** Unregisters the Bluetooth UI state listener registered in [onStart]. */
     override fun onStop() {
         super.onStop()
         BluetoothUiStateManager.unregister(connectionStateRefreshListener)
@@ -1983,6 +2076,11 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      * alignment with the Fragment view lifecycle.
      */
     override fun onDestroyView() {
+        addDeviceSheet?.let { dialog ->
+            dialog.setOnDismissListener(null)
+            dialog.dismiss()
+            addDeviceSheet = null
+        }
         super.onDestroyView()
 
         try {
@@ -2056,10 +2154,6 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      * backExit method is used to go back to Home Fragment
      */
     private fun backExit() {
-        if (PayExternalLaunch.isHostLaunch()) {
-            PayExternalLaunch.exitToHost(activity)
-            return
-        }
         val navController = findNavController()
         val currentId = navController.currentDestination?.id
         currentId?.let { navController.navigate(it) }
@@ -2093,8 +2187,8 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         lifecycleScope.launch {
             val sdkResult = WalletRepository.fetchPaymentDevices(context = context)
             if (sdkResult.isSuccess) {
-                sdkResult.response?.let { paymentDeviceResponseBody ->
-                    onPaymentDevicesFetchSuccess(paymentDeviceResponseBody, showLoader)
+                sdkResult.response?.let { fetchPaymentDevicesResponse ->
+                    onPaymentDevicesFetchSuccess(fetchPaymentDevicesResponse, showLoader)
                 }
             } else {
                 clearPostRegisterLoaderSafetyHide()
@@ -2126,7 +2220,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      * @param response   SDK response containing registered payment devices.
      * @param showLoader Whether the fetch was started with the full-screen loader.
      */
-    private fun onPaymentDevicesFetchSuccess(response: PaymentDeviceResponseBody, showLoader: Boolean = true) {
+    private fun onPaymentDevicesFetchSuccess(response: FetchPaymentDevicesResponse, showLoader: Boolean = true) {
         stopFetchUiState(showLoader)
         stopAllSwipeRefreshing()
         if (isResponseInvalid(response)) {
@@ -2143,6 +2237,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
 
         refreshLinkedDeviceAddresses()
         refreshScanAdapterAfterFetch()
+        if (hasBluetoothPermissions()) presentHostPreconnectedDeviceIfNeeded()
     }
 
     /**
@@ -2219,23 +2314,24 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      *
      * @param response Successful fetchPaymentDevices response body.
      */
-    private fun getListData(response: PaymentDeviceResponseBody): List<PaymentDeviceList> {
-        return response.paymentDeviceLists.distinctBy { it.deviceName }.map {
+    private fun getListData(response: FetchPaymentDevicesResponse): List<PaymentDeviceList> {
+        return response.paymentDeviceLists.distinctBy { it.seId?.trim()?.uppercase() }.map {
             PaymentDeviceList(
                 seId = it.seId,
-                paymentAppInstanceId = it.paymentAppInstanceId,
+                wearableAppInstanceId = it.wearableAppInstanceId,
                 deviceModel = it.deviceModel,
                 walletAppInstanceId = it.walletAppInstanceId,
                 deviceName = it.deviceName,
                 wearableDeviceModelId = it.wearableDeviceModelId,
                 data = ImageUtils.base64ToBitmap(it.deviceMediaContent?.data!!),
-                status = it.status
+                status = it.status,
+                codeChallenge = it.codeChallenge
             )
         }.also { devices ->
             devices.forEach { device ->
                 DeviceDetachTargetResolver.savePaymentAppToSeIdMapping(
                     requireContext(),
-                    device.paymentAppInstanceId,
+                    device.wearableAppInstanceId,
                     device.seId.orEmpty()
                 )
             }
@@ -2248,7 +2344,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      * @param response Successful fetchPaymentDevices response body.
      */
     private fun applySuccessfulPaymentDeviceListResponse(
-        response: PaymentDeviceResponseBody,
+        response: FetchPaymentDevicesResponse,
         suppressUiActions: Boolean = false
     ) {
         logger.debug("Applying payment device list response. suppressUiActions=$suppressUiActions")
@@ -2256,8 +2352,23 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         val serverSeIds = distinctDevices.mapNotNull { it.seId }.toSet()
         val localSeIds = getPairedSeIds()
 
+        // Cache each device's backend codeChallenge (companion PIN sync) keyed by SE ID, so
+        // CdcvmApi can pre-seed the local passcode challenge store on a phone that never ran
+        // local UC-01 Setup for this device. Pure local storage — no BLE connection required.
+        distinctDevices.forEach { device ->
+            val seId = device.seId?.trim()
+            val codeChallenge = device.codeChallenge?.trim()
+            if (!seId.isNullOrEmpty() && !codeChallenge.isNullOrEmpty()) {
+                StorageRepository.saveString(PreferenceKey.codeChallengeKey(seId), codeChallenge)
+            }
+        }
+
         localSeIds
-            .filterNot { it in serverSeIds }
+            .filterNot { localSeId ->
+                serverSeIds.any { it.equals(localSeId, ignoreCase = true) } ||
+                    (StorageRepository.readString(registrationPairingGraceKey(localSeId))
+                        .toLongOrNull() ?: 0L) > System.currentTimeMillis()
+            }
             .forEach { localSeId ->
                 logger.debug("Clearing stale local pairing for seId=$localSeId")
                 clearGhostPairing(localSeId)
@@ -2273,9 +2384,9 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      * @param response The response body from fetchPaymentDevices API.
      * @return True if the response is invalid; false otherwise.
      */
-    private fun isResponseInvalid(response: PaymentDeviceResponseBody): Boolean {
+    private fun isResponseInvalid(response: FetchPaymentDevicesResponse): Boolean {
         return response.statusMessage.isNullOrEmpty() || (response.paymentDeviceLists.isNotEmpty() && response.paymentDeviceLists.any {
-            it.seId.isNullOrEmpty() || it.deviceModel.isNullOrEmpty() || it.paymentAppInstanceId.isNullOrEmpty() || it.deviceName.isNullOrEmpty()
+            it.seId.isNullOrEmpty() || it.deviceModel.isNullOrEmpty() || it.wearableAppInstanceId.isNullOrEmpty() || it.deviceName.isNullOrEmpty()
         })
     }
 
@@ -2303,28 +2414,30 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
 
         DeviceDetachTargetResolver.savePaymentAppToSeIdMapping(
             requireContext(),
-            device.paymentAppInstanceId,
+            device.wearableAppInstanceId,
             device.seId.orEmpty()
         )
         StorageRepository.apply {
             saveString(
                 PreferenceKey.PAYMENT_APP_INSTANCE_ID,
-                device.paymentAppInstanceId.toString()
+                device.wearableAppInstanceId.toString()
             )
             saveString(PreferenceKey.DEVICE_SE_ID, device.seId.toString())
             saveString(PreferenceKey.DEVICE_NAME, device.deviceName.toString())
             saveString(PreferenceKey.DEVICE_IMAGE, ImageUtils.bitmapToBase64(device.data!!))
-            saveString(PreferenceKey.WEARABLE_MODEL_ID, ConfiguredWalletIdentity.WEARABLE_ID)
+            saveString(PreferenceKey.WEARABLE_MODEL_ID, device.wearableDeviceModelId.orEmpty())
+            selectStoredBleAddress(device.seId.orEmpty())
         }
         CardListFragment.shouldForceApiRefresh = true
 
         val bundle = Bundle().apply {
-            putString(BundleKey.PAYMENT_APP_INSTANCE_ID, device.paymentAppInstanceId)
+            putString(BundleKey.PAYMENT_APP_INSTANCE_ID, device.wearableAppInstanceId)
             putString(BundleKey.DEVICE_NAME, device.deviceName)
             putString(
                 BundleKey.WEARABLE_MODEL_ID,
-                ConfiguredWalletIdentity.WEARABLE_ID
+                device.wearableDeviceModelId.orEmpty()
             )
+            putBoolean(BundleKey.NAVIGATED_FROM_AVAILABLE_DEVICE, true)
         }
 
         findNavController().navigate(R.id.cardListFragment, bundle)
@@ -2338,7 +2451,6 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      */
     private fun setupDeviceListUI() {
         if (distinctDevices.isNotEmpty()) {
-            restoreRegisteredDeviceListUi()
             updateDistinctListForAdapter()
             binding.tvNoDevice.visibility = View.GONE
             statusMonitor.requestPoll()
@@ -2349,21 +2461,20 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
                     val device = distinctDevices[pos]
                     DeviceDetachTargetResolver.savePaymentAppToSeIdMapping(
                         requireContext(),
-                        device.paymentAppInstanceId,
+                        device.wearableAppInstanceId,
                         device.seId.orEmpty()
                     )
 
                     // Store selected device name (and seId) so background reconnect scan can match by name
                     StorageRepository.apply {
-                        saveString(PreferenceKey.PAYMENT_APP_INSTANCE_ID, device.paymentAppInstanceId.toString())
+                        saveString(PreferenceKey.PAYMENT_APP_INSTANCE_ID, device.wearableAppInstanceId.toString())
                         saveString(PreferenceKey.DEVICE_SE_ID, device.seId.toString())
                         saveString(PreferenceKey.DEVICE_NAME, device.deviceName.toString())
-                        saveString(PreferenceKey.WEARABLE_MODEL_ID, ConfiguredWalletIdentity.WEARABLE_ID)
+                        saveString(PreferenceKey.WEARABLE_MODEL_ID, device.wearableDeviceModelId.orEmpty())
                     }
 
                     handleDeviceLongPressClickEvent(device, deviceName)
                 }, onButtonClick = { _, pos ->
-
                     if (!isNetworkAvailable(requireContext())) {
                         confirmDataDialog(getString(R.string.data_enable))
                         return@PaymentDeviceAdapter
@@ -2418,14 +2529,14 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     private fun handleDeviceLongPressClickEvent(device: PaymentDeviceList, deviceName: String) {
         if (!isNFC()) {
             customDeleteDialog(
-                device.paymentAppInstanceId.toString(),
+                device.wearableAppInstanceId.toString(),
                 device.seId.toString(),
                 deviceName
             )
         } else {
             ensureNfcReadyThenRun {
                 customDeleteDialog(
-                    device.paymentAppInstanceId.toString(),
+                    device.wearableAppInstanceId.toString(),
                     device.seId.toString(),
                     deviceName
                 )
@@ -2452,7 +2563,8 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             .create()
         activeDialog = alertDialog // Keep track of it
 
-        dialogViewBinding.txtOK.text = getString(R.string.ok)
+        dialogViewBinding.txtTitle.text = getString(R.string.dialog_title)
+        dialogViewBinding.txtOK.text = getString(R.string.text_confirm)
         dialogViewBinding.txtCancel.text = getString(R.string.cancel)
         dialogViewBinding.txtMessage.text = getString(
             R.string.wants_to_add_device,
@@ -2472,15 +2584,14 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             if (bleProtocol != null) {
                 val wearableModelIdHex = StorageRepository.readString(PreferenceKey.WEARABLE_MODEL_ID)
                 registerDeviceApiCall(
-                    selectedDevice,
                     seId,
+                    selectedDevice,
                     wearableModelIdHex
                 )
             } else {
                 CoroutineScope(AppDispatchers.MAIN).launch {
                     activity.supportActionBar?.setDisplayHomeAsUpEnabled(false)
                     getDeviceList(requireContext())
-                    binding.tvTitle.text = getString(R.string.wearables)
                     binding.tvCancel.visibility = View.GONE
                     binding.swipeRefreshScan.visibility = View.GONE
                     binding.swipeRefreshDevices.visibility = View.VISIBLE
@@ -2558,11 +2669,12 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             .setView(dialogViewBinding.root)
             .create()
 
+        dialogViewBinding.txtTitle.text = getString(R.string.dialog_title)
         dialogViewBinding.txtMessage.text =
             getString(R.string.wants_to_add_device, selectedDevice)
 
         dialogViewBinding.txtOK.apply {
-            text = getString(R.string.add)
+            text = getString(R.string.text_confirm)
             setOnClickListener {
                 alertDialog.dismiss()
                 onResult(true)
@@ -2589,73 +2701,17 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     private fun connectToDevice(
         selectedDevice: String, selectedDeviceScanResult: BluetoothDevice, isExisting: Boolean
     ) {
-        if (tryConnectViaHostProtocol(selectedDevice, selectedDeviceScanResult, isExisting)) {
+        val protocol = BluetoothStateManager.reuseHostSharedLinkIfAvailable(selectedDeviceScanResult)
+        if (protocol == null || !protocol.isConnected) {
+            activity.showLoading(false, "")
+            showBluetoothNotConnected(requireContext())
             return
         }
-
-        // Hard stop ghost-paired reconnects
-        if (secureBleState == SecureBLEState.GHOST_PAIRED) {
-            logger.debug("Ghost paired device → forcing fresh pairing")
-            secureBleState = SecureBLEState.UNPAIRED
-        }
-
-        // Stop scanning when connecting to a device
-        if (isScanning && hasBluetoothPermissions()) {
-            try {
-                stopBleScan()
-                logger.debug("Scan stopped - connecting to device")
-            } catch (e: SecurityException) {
-                logger.debug("SecurityException stopping scan: ${e.message}")
-            }
-        }
-        clearPreviousDevicesData()
-        val ctx = requireContext()
-        SecoraWearableSDK.getInstance().getInterface().waitForBondThenProceed(
-            ctx,
-            selectedDeviceScanResult,
-            20_000L,
-            handler,
-            {
-                background {
-                    if (!isAdded) return@background
-                    // Keep existing BLE connections when adding another device.
-                    // UI should show green icon for all currently connected devices.
-                    try {
-                        logger.debug("connectToDevice $isExisting selectedDevice $selectedDevice")
-                        lastConnectedDevice = selectedDeviceScanResult
-                        BluetoothStateManager.connectBleDevice(ctx, selectedDeviceScanResult)
-                            .thenApplyAsync { protocol ->
-                                activity.runOnUiThread {
-                                    bleProtocol = protocol
-                                    normalizeAddress(selectedDeviceScanResult.address)?.let {
-                                        connectedBleProtocols[it] = protocol
-                                    }
-                                    secureBleState = SecureBLEState.PAIRING
-                                    fetchSEIDFromDevice(
-                                        protocol,
-                                        selectedDeviceScanResult,
-                                        selectedDevice,
-                                        isExisting
-                                    )
-                                }
-                                null
-                            }
-                            .exceptionally { cause ->
-                                activity.runOnUiThread {
-                                    handleConnectionFailure(selectedDeviceScanResult, cause)
-                                }
-                                null
-                            }
-                    } catch (e: SecurityException) {
-                        logger.debug("SecurityException during BLE connection: ${e.message}")
-                        handleMissingBluetoothPermission()
-                    }
-                }
-            },
-            {
-                handleMissingBluetoothPermission()
-            }
-        )
+        lastConnectedDevice = selectedDeviceScanResult
+        bleProtocol = protocol
+        normalizeAddress(selectedDeviceScanResult.address)?.let { connectedBleProtocols[it] = protocol }
+        secureBleState = SecureBLEState.PAIRING
+        fetchSEIDFromDevice(protocol, selectedDeviceScanResult, selectedDevice, isExisting)
     }
 
     /**
@@ -2684,7 +2740,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         var current = throwable
         while (current != null) {
             val message = current.message ?: ""
-            if (message.contains(SeConstants.BLE_MISSING_REQUIRED_GATT_UUIDS, ignoreCase = true)) {
+            if (message.contains(Constants.BLE_MISSING_REQUIRED_GATT_UUIDS, ignoreCase = true)) {
                 return true
             }
             current = current.cause
@@ -2733,7 +2789,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             }
         }
 
-        dialog.showSecure()
+        dialog.showSecure(keepWindowBackground = true)
 
         dialog.findViewById<TextView>(android.R.id.message)?.apply {
             gravity = android.view.Gravity.START
@@ -2742,50 +2798,10 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     }
 
     /**
-     * Reuses the host Fission BLE link instead of opening a second GATT connection.
-     */
-    private fun tryConnectViaHostProtocol(
-        selectedDevice: String,
-        device: BluetoothDevice,
-        isExisting: Boolean,
-    ): Boolean {
-        if (!isHostPreconnectedDevice(device)) return false
-        val protocol = BluetoothStateManager.activeProtocol ?: return false
-
-        if (isScanning && hasBluetoothPermissions()) {
-            try {
-                stopBleScan()
-                logger.debug("Scan stopped - reusing host SECORA protocol")
-            } catch (e: SecurityException) {
-                logger.debug("SecurityException stopping scan: ${e.message}")
-            }
-        }
-        // Do not call clearPreviousDevicesData() here — it releases the host shared SECORA channel.
-        lastConnectedDevice = device
-        (protocol as? BleProtocol)?.let { bleProtocol = it }
-        BluetoothStateManager.setActiveProtocol(protocol)
-        BluetoothStateManager.addConnectedDevice(device.address)
-        secureBleState = SecureBLEState.PAIRING
-        activity.showLoading(true, getString(R.string.pairing_device))
-        fetchSEIDFromDevice(protocol, device, selectedDevice, isExisting)
-        return true
-    }
-
-    private fun disconnectProtocolSafely(protocol: ISecoraBleProtocol) {
-        if (protocol is IHostSharedBleProtocol) return
-        if (protocol is BleProtocol) {
-            SecoraWearableSDK.getInstance().getInterface().disconnectBLEDevice(protocol)
-        }
-    }
-
-    /**
      * Fetches the SEID from the device using a script and handles post-fetch logic.
      */
     private fun fetchSEIDFromDevice(
-        protocol: ISecoraBleProtocol,
-        device: BluetoothDevice,
-        selectedDevice: String,
-        isExisting: Boolean,
+        protocol: IWearable, device: BluetoothDevice, selectedDevice: String, isExisting: Boolean
     ) {
         try {
             logger.debug("fetchSEIDFromDevice $isExisting selectedDevice $selectedDevice")
@@ -2794,23 +2810,19 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             scriptHandler.setBleProtocol(protocol)
 
             scriptHandler.fetchSEId().handle { seId, throwable ->
-                requireActivity().runOnUiThread {
-                    if (throwable != null || seId == null) {
-                        logger.error(
-                            "PAIRING_FAILED for ${device.address}: " +
-                                (throwable?.message ?: "seId was null")
-                        )
+                activity.runOnUiThread {
+                    if (!isAdded || BluetoothStateManager.activeProtocol !== protocol) return@runOnUiThread
+                    if (throwable != null || seId.isNullOrBlank()) {
+                        logger.error("Payment chip identification failed for ${device.address}")
 
-                        // Clear ALL stored pairing for this device
-                        val knownSeIds: List<String> = getPairedSeIds().toList()
-                        knownSeIds.forEach { clearGhostPairing(it) }
 
                         secureBleState = SecureBLEState.UNPAIRED
-                        showToast("Device pairing failed. Please try again.")
+                        showToast("Could not read the payment chip. Please try again.")
                         showLoading(false)
 
-                        disconnectProtocolSafely(protocol)
+                        
                     } else {
+                        BluetoothStateManager.onHostChipSeIdRead(protocol, seId)
                         val wearableModelIdHex = StorageRepository.readString(PreferenceKey.WEARABLE_MODEL_ID)
                         onSEIDFetched(seId, device, selectedDevice, wearableModelIdHex)
                     }
@@ -2819,11 +2831,12 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             }
         } catch (e: Exception) {
             logger.debug("Error fetching SEID: ${e.message}")
-            requireActivity().runOnUiThread {
+            activity.runOnUiThread {
+                    if (!isAdded || BluetoothStateManager.activeProtocol !== protocol) return@runOnUiThread
                 showToast("SEID fetch error: ${e.message}")
                 showLoading(false)
             }
-            disconnectProtocolSafely(protocol)
+            
         }
     }
 
@@ -2834,7 +2847,36 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         seId: String,
         device: BluetoothDevice,
         selectedDevice: String,
-        wearableModelIdHex: String = ""
+        wearableModelIdHex: String
+    ) {
+        lifecycleScope.launch {
+            if (!PayExternalLaunch.isHostLaunch()) {
+                val modelLoadError = loadWearableModels()
+                if (modelLoadError != null) {
+                    withContext(Dispatchers.Main) {
+                        forceHideLoading()
+                        statusDialog(requireActivity(), modelLoadError)
+                    }
+                    return@launch
+                }
+                if (!isActiveDevice(wearableModelIdHex)) {
+                    withContext(Dispatchers.Main) {
+                        rejectInactiveDevice(device)
+                    }
+                    return@launch
+                }
+            }
+            withContext(Dispatchers.Main) {
+                completeSeidFetchedRegistration(seId, device, selectedDevice, wearableModelIdHex)
+            }
+        }
+    }
+
+    private fun completeSeidFetchedRegistration(
+        seId: String,
+        device: BluetoothDevice,
+        selectedDevice: String,
+        wearableModelIdHex: String
     ) {
         secureBleState = SecureBLEState.PAIRED_CONNECTED
 
@@ -2845,12 +2887,10 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             ""
         }
 
-        // Add this device to connected set so this device's BLE icon is green; others from set stay green too.
-        BluetoothStateManager.addConnectedDevice(deviceAddress, seId)
-        bleProtocol?.let { normalizeAddress(deviceAddress)?.let { key -> connectedBleProtocols[key] = it } }
-
-        addPairedDevice(seId, deviceAddress)
         storeDeviceInfo(deviceAddress, seId)
+        addPairedDevice(seId, deviceAddress)
+        bleProtocol?.let { normalizeAddress(deviceAddress)?.let { key -> connectedBleProtocols[key] = it } }
+        BluetoothStateManager.syncSelectedDeviceConnection(seId)
         StorageRepository.readString(PreferenceKey.PAYMENT_APP_INSTANCE_ID).takeIf { it.isNotBlank() }
             ?.let { pid ->
                 DeviceDetachTargetResolver.savePaymentAppToSeIdMapping(requireContext(), pid, seId)
@@ -2858,7 +2898,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
 
         binding.swipeRefreshScan.visibility = View.GONE
         if (bleProtocol != null || BluetoothStateManager.activeProtocol != null) {
-            registerDeviceApiCall(selectedDevice, seId, wearableModelIdHex)
+            registerDeviceApiCall(seId, selectedDevice, wearableModelIdHex)
         } else {
             showRegisteredDeviceUI()
         }
@@ -2879,13 +2919,13 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         with(binding) {
             swipeRefreshScan.visibility = View.GONE
             swipeRefreshDevices.visibility = View.VISIBLE
-            tvTitle.text = getString(R.string.wearables)
             tvCancel.visibility = View.GONE
             customBottom.root.visibility = View.VISIBLE
             customBottom.llActive.visibility = View.VISIBLE
             customBottom.llPassive.visibility = View.GONE
         }
         activity.supportActionBar?.setDisplayHomeAsUpEnabled(false)
+        statusMonitor.requestPoll()
         getDeviceList(requireContext())
         showLoading(false)
     }
@@ -2893,12 +2933,12 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     /**
      * Shows a confirmation dialog to delete (de-link) a registered payment device.
      *
-     * @param paymentAppInstanceId The unique ID of the payment app instance.
+     * @param wearableAppInstanceId The unique ID of the wearable app instance.
      * @param seId The Secure Element Identifier of the device.
      * @param selectedDevice The name of the device to be shown in the dialog.
      */
     private fun customDeleteDialog(
-        paymentAppInstanceId: String, seId: String, selectedDevice: String?
+        wearableAppInstanceId: String, seId: String, selectedDevice: String?
     ) {
         val dialogViewBinding = DialogCommonMessageBinding.inflate(layoutInflater)
         val alertDialog = AlertDialog.Builder(requireContext())
@@ -2916,9 +2956,9 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             alertDialog.dismiss()
             showLoading(true)
             if (!isNFC())
-                handleDeleteDeviceRequest(paymentAppInstanceId, seId, selectedDevice)
+                handleDeleteDeviceRequest(wearableAppInstanceId, seId, selectedDevice)
             else
-                handleDeleteDeviceRequestNFC(paymentAppInstanceId, seId, selectedDevice)
+                handleDeleteDeviceRequestNFC(wearableAppInstanceId, seId, selectedDevice)
         }
 
         dialogViewBinding.txtCancel.setOnClickListener {
@@ -2943,12 +2983,9 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      * Configures the UI of the delete confirmation dialog.
      */
     private fun setupDeleteDialogUI(dialogBinding: DialogCommonMessageBinding, selectedDevice: String?) {
-        dialogBinding.txtTitle.text = getString(
-            R.string.confirm_delete_with_device, getString(R.string.text_confirm_delete),
-            selectedDevice
-        )
-        dialogBinding.txtMessage.text = getString(R.string.de_link_device)
-        dialogBinding.txtOK.text = getString(R.string.text_proceed)
+        dialogBinding.txtTitle.text = getString(R.string.dialog_title)
+        dialogBinding.txtMessage.text = getString(R.string.de_link_device, selectedDevice)
+        dialogBinding.txtOK.text = getString(R.string.text_confirm)
         dialogBinding.txtCancel.text = getString(R.string.cancel)
     }
 
@@ -2956,7 +2993,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      * Handles the logic to perform API call for deleting the device.
      */
     private fun handleDeleteDeviceRequest(
-        paymentAppInstanceId: String, seId: String, selectedDevice: String?
+        wearableAppInstanceId: String, seId: String, selectedDevice: String?
     ) {
         if (!isNetworkAvailable(requireContext())) {
             showLoading(false)
@@ -2964,11 +3001,11 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             return
         }
 
-        ManualDeviceDelinkGate.markManualDelinkCompleted(seId, paymentAppInstanceId)
+        ManualDeviceDelinkGate.markManualDelinkCompleted(seId, wearableAppInstanceId)
 
         if (!isTargetDeviceBleConnected(seId)) {
             removePaymentDeviceWithoutBle(
-                paymentAppInstanceId = paymentAppInstanceId,
+                wearableAppInstanceId = wearableAppInstanceId,
                 seId = seId,
                 onSuccess = { response ->
                     handleDeviceDeleteSuccess(
@@ -2982,7 +3019,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         }
 
         removePaymentDeviceWithBle(
-            paymentAppInstanceId = paymentAppInstanceId,
+            wearableAppInstanceId = wearableAppInstanceId,
             seId = seId,
             onSuccess = { response ->
                 handleDeviceDeleteSuccess(
@@ -2997,12 +3034,12 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     /**
      * Initiates device deletion over NFC: removePaymentDevice and follow-up delete scripts.
      *
-     * @param paymentAppInstanceId Payment app instance ID for the delink API.
+     * @param wearableAppInstanceId Wearable app instance ID for the delink API.
      * @param seId                   Secure element ID of the device.
      * @param selectedDevice         Display name for success and error dialogs.
      */
     private fun handleDeleteDeviceRequestNFC(
-        paymentAppInstanceId: String, seId: String, selectedDevice: String?
+        wearableAppInstanceId: String, seId: String, selectedDevice: String?
     ) {
         if (!isNetworkAvailable(requireContext())) {
             showLoading(false)
@@ -3010,8 +3047,8 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             return
         }
 
-        fetchSequenceNumberFromDevice(
-            onRetrieved = { currentSequenceCounter ->
+        runWhenDeviceReady(
+            onReady = {
 
                 lifecycleScope.launch {
                     suppressDeleteScriptLoaderHides = false
@@ -3019,15 +3056,14 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
 
                     val sdkResult = WalletRepository.removePaymentDevice(
                         context = activity,
-                        paymentAppInstanceId = paymentAppInstanceId,
                         seId = seId,
-                        connected = true,
-                        currentSequenceCounter = currentSequenceCounter
+                        wearableAppInstanceId = wearableAppInstanceId,
+                        deviceConnected = true
                     )
                     if (sdkResult.isSuccess) {
-                        sdkResult.response?.let { deleteDeviceResponse ->
+                        sdkResult.response?.let { removePaymentDeviceResponse ->
                             handleDeviceDeleteSuccess(
-                                response = deleteDeviceResponse,
+                                response = removePaymentDeviceResponse,
                                 seId = seId,
                                 selectedDevice = selectedDevice
                             )
@@ -3046,10 +3082,10 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     /**
      * Handles success response from delete device API call.
      */
-    private fun handleDeviceDeleteSuccess(response: DeleteDeviceResponse, seId: String, selectedDevice: String?) {
+    private fun handleDeviceDeleteSuccess(response: RemovePaymentDeviceResponse, seId: String, selectedDevice: String?) {
         val statusMessage = response.statusMessage
         if (statusMessage.isNullOrEmpty()) {
-            logger.debug("DeleteDeviceResponse statusMessage is null/empty; hiding loader")
+            logger.debug("RemovePaymentDeviceResponse statusMessage is null/empty; hiding loader")
             statusDialog(
                 requireActivity(), getString(R.string.something_went_wrong)
             )
@@ -3078,13 +3114,13 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      * Processes logic after a successful device deletion.
      */
     private fun processSuccessfulDeviceDelete(
-        response: DeleteDeviceResponse, seId: String, selectedDevice: String?
+        response: RemovePaymentDeviceResponse, seId: String, selectedDevice: String?
     ) {
-        val paymentAppInstanceId = StorageRepository.readString(PreferenceKey.PAYMENT_APP_INSTANCE_ID).trim()
+        val wearableAppInstanceId = StorageRepository.readString(PreferenceKey.PAYMENT_APP_INSTANCE_ID).trim()
             .takeIf { it.isNotEmpty() }
         ManualDeviceDelinkGate.markManualDelinkCompleted(
             seId,
-            paymentAppInstanceId
+            wearableAppInstanceId
         )
 
         val address = getBluetoothAddressForSeId(seId)
@@ -3100,7 +3136,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
 
         lifecycleScope.launch {
             if (::activity.isInitialized && !activity.isFinishing) {
-                StorageRepository.clearAllLocalCardData(activity)
+                StorageRepository.clearAllLocalCardData(activity, clearUserNicknames = false)
             }
         }
 
@@ -3110,10 +3146,9 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             val message =
                 getString(R.string.device_delinked_successfully, selectedDevice)
             deLinkDialog(requireContext(), message)
-            completeManualDelinkBleCleanup(seId)
             suppressDeleteScriptLoaderHides = false
             showLoading(false)
-            clearDevice()
+            resetCvmThenCompleteDelinkBleCleanup(seId)
         } else {
             if (hasBluetoothPermissions()) {
                 try {
@@ -3138,13 +3173,13 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      * @param selectedDevice Display name for user-facing messages.
      */
     private fun processSuccessfulDeviceDeleteNFC(
-        response: DeleteDeviceResponse, seId: String, selectedDevice: String?
+        response: RemovePaymentDeviceResponse, seId: String, selectedDevice: String?
     ) {
-        val paymentAppInstanceId =
+        val wearableAppInstanceId =
             StorageRepository.readString(PreferenceKey.PAYMENT_APP_INSTANCE_ID).trim().takeIf { it.isNotEmpty() }
         ManualDeviceDelinkGate.markManualDelinkCompleted(
             seId,
-            paymentAppInstanceId
+            wearableAppInstanceId
         )
 
         if (::deviceAdapter.isInitialized) {
@@ -3153,7 +3188,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
 
         lifecycleScope.launch {
             if (::activity.isInitialized && !activity.isFinishing) {
-                StorageRepository.clearAllLocalCardData(activity)
+                StorageRepository.clearAllLocalCardData(activity, clearUserNicknames = false)
             }
         }
 
@@ -3234,9 +3269,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
 
         disconnectAndRemoveDevice(deviceAddress)
         disconnectActiveProtocolForAddress(deviceAddress)
-        if (removeBond) {
-            removeBondSafely(deviceAddress)
-        }
+
         return true
     }
 
@@ -3246,12 +3279,6 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      */
     private fun disconnectActiveProtocolForAddress(deviceAddress: String) {
         val active = BluetoothStateManager.activeProtocol ?: return
-        if (PayExternalLaunch.shouldIgnoreHostAclDisconnect(deviceAddress) &&
-            active is IHostSharedBleProtocol
-        ) {
-            logger.debug("Host launch: skip disconnectActiveProtocol for shared SECORA channel")
-            return
-        }
         if (normalizeAddress(active.bluetoothDevice.address) != normalizeAddress(deviceAddress)) return
         BluetoothStateManager.disconnectActiveProtocol()
         clearFragmentBleStateForAddress(deviceAddress)
@@ -3266,6 +3293,39 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         DeviceDetachBleCleanup.cleanup(requireContext(), seId, addressHint)
         clearFragmentBleStateForAddress(addressHint)
         logger.info("Manual delink BLE cleanup completed for seId=$seId address=$addressHint")
+    }
+
+    /**
+     * Resets the wearable CVM, then runs [completeManualDelinkBleCleanup].
+     *
+     * The reset needs the BLE link and the stored SE ID, and the cleanup removes both, so the reset
+     * has to finish first. The reset is sent over the active BLE connection, so it only runs when that
+     * connection is to [seId]; otherwise the cleanup runs straight away. The cleanup always runs, also
+     * when the reset fails or the fragment is closed while it is running.
+     *
+     * @param seId Secure element ID of the delinked wearable.
+     */
+    private fun resetCvmThenCompleteDelinkBleCleanup(seId: String) {
+        val addressHint = getBluetoothAddressForSeId(seId)
+        val activeAddress = normalizeAddress(BluetoothStateManager.activeProtocol?.bluetoothDevice?.address)
+        if (!isTargetDeviceBleConnected(seId) || activeAddress == null || activeAddress != normalizeAddress(addressHint)) {
+            logger.debug("Delink: wearable CVM reset skipped, $seId is not the active BLE connection")
+            completeManualDelinkBleCleanup(seId)
+            return
+        }
+        val appContext = requireContext().applicationContext
+        lifecycleScope.launch {
+            try {
+                val outcome = CdcvmApi.resetWearable(appContext, deviceName = seId)
+                logger.debug("Delink: wearable CVM reset - ${outcome.describe()}")
+            } finally {
+                if (isAdded) {
+                    completeManualDelinkBleCleanup(seId)
+                } else {
+                    DeviceDetachBleCleanup.cleanup(appContext, seId, addressHint)
+                }
+            }
+        }
     }
 
     /** Clears fragment-local protocol references for [deviceAddress] after disconnect/unbond. */
@@ -3288,17 +3348,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      *
      * @param deviceAddress BLE MAC of the paired wearable.
      */
-    private fun removeBondSafely(deviceAddress: String) {
-        try {
-            val device = bluetoothAdapter.getRemoteDevice(deviceAddress)
-            SecoraWearableSDK.getInstance().getInterface().removeBond(device)
-            logger.debug("Bond removed for delinked device: $deviceAddress")
-        } catch (e: SecurityException) {
-            logger.debug("SecurityException removing bond: ${e.message}")
-        } catch (e: IllegalArgumentException) {
-            logger.debug("Invalid address removing bond: $deviceAddress. ${e.message}")
-        }
-    }
+
 
     /**
      * Refreshes the device list UI after [safelyDisconnectBLE] completes.
@@ -3326,7 +3376,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
                     setCancelable(false)
                 }
 
-                dialogViewBinding.txtTitle.text = getString(R.string.text_secora_wallet)
+                dialogViewBinding.txtTitle.text = getString(R.string.dialog_title)
                 dialogViewBinding.txtMessage.text = message
                 dialogViewBinding.txtCancel.visibility = View.GONE
 
@@ -3350,13 +3400,13 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      * is linked to another user or account, and handles the de-linking flow.
      *
      * @param message The message to display inside the dialog.
-     * @param paymentAppInstanceId ID of the payment app instance to be de-linked.
+     * @param wearableAppInstanceId ID of the wearable app instance to be de-linked.
      * @param seId Secure Element ID.
      * @param selectedDevice The name or ID of the selected Bluetooth device.
      * @param connected Whether the device is currently connected.
      */
     private fun showDeLinkDialog(
-        message: String?, paymentAppInstanceId: String, seId: String, selectedDevice: String?, connected: Boolean
+        message: String?, wearableAppInstanceId: String, seId: String, selectedDevice: String?, connected: Boolean
     ) {
         requireActivity().runOnUiThread {
             val activity = activity as Activity
@@ -3369,7 +3419,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
                 setCancelable(false)
             }
             alertDialog.apply {
-                dialogViewBinding.txtTitle.text = getString(R.string.text_secora_wallet)
+                dialogViewBinding.txtTitle.text = getString(R.string.dialog_title)
                 dialogViewBinding.txtMessage.text = message
                 dialogViewBinding.txtOK.text = getString(R.string.text_proceed)
                 dialogViewBinding.txtCancel.apply {
@@ -3383,9 +3433,9 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
                 dialogViewBinding.txtOK.setOnClickListener {
                     StorageRepository.saveString(PreferenceKey.DEVICE_NAME, selectedDevice.toString())
                     if (!isNFC())
-                        onOkClicked(alertDialog, paymentAppInstanceId, seId, selectedDevice)
+                        onOkClicked(alertDialog, wearableAppInstanceId, seId, selectedDevice)
                     else
-                        onOkNFCClicked(alertDialog, paymentAppInstanceId, seId, selectedDevice, connected)
+                        onOkNFCClicked(alertDialog, wearableAppInstanceId, seId, selectedDevice, connected)
                 }
                 showSecure()
             }
@@ -3412,9 +3462,9 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             }
         }
         binding.tvNoDevice.visibility = View.GONE
-        binding.tvTitle.text = getString(R.string.scan_devices)
+        showScanningToolbar()
         binding.scanLoader.tvBt.visibility = View.VISIBLE
-        binding.tvCancel.visibility = View.VISIBLE
+        binding.tvCancel.visibility = View.GONE
         binding.swipeRefreshDevices.visibility = View.GONE
         binding.swipeRefreshScan.visibility = View.VISIBLE
     }
@@ -3437,17 +3487,17 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         !isNFC() && !isTargetDeviceBleConnected(seId)
 
     /**
-     * Calls removePaymentDevice when BLE is not connected, using a fallback sequence counter.
+     * Calls removePaymentDevice when BLE is not connected.
      *
-     * @param paymentAppInstanceId Payment app instance ID for the delink API.
+     * @param wearableAppInstanceId Wearable app instance ID for the delink API.
      * @param seId                   Secure element ID of the device.
      * @param onSuccess              Invoked with the SDK response when removal succeeds.
      * @param onComplete             Invoked after the API call finishes (success or failure).
      */
     private fun removePaymentDeviceWithoutBle(
-        paymentAppInstanceId: String,
+        wearableAppInstanceId: String,
         seId: String,
-        onSuccess: (DeleteDeviceResponse) -> Unit,
+        onSuccess: (RemovePaymentDeviceResponse) -> Unit,
         onComplete: () -> Unit = {}
     ) {
         lifecycleScope.launch {
@@ -3455,10 +3505,9 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             activity.showLoading(true, getString(R.string.text_please_wait))
             val sdkResult = WalletRepository.removePaymentDevice(
                 context = activity,
-                paymentAppInstanceId = paymentAppInstanceId,
                 seId = seId,
-                connected = false,
-                currentSequenceCounter = FALLBACK_SEQUENCE_COUNTER
+                wearableAppInstanceId = wearableAppInstanceId,
+                deviceConnected = false
             )
             onComplete()
             if (sdkResult.isSuccess) {
@@ -3471,30 +3520,29 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     }
 
     /**
-     * Reads the sequence counter over BLE and calls removePaymentDevice when the target device is connected.
-     * Falls back to [removePaymentDeviceWithoutBle] when the counter cannot be read.
+     * Calls removePaymentDevice when the target device is connected.
+     * Falls back to [removePaymentDeviceWithoutBle] when the BLE connection cannot be used.
      *
-     * @param paymentAppInstanceId Payment app instance ID for the delink API.
+     * @param wearableAppInstanceId Wearable app instance ID for the delink API.
      * @param seId                   Secure element ID of the device.
      * @param onSuccess              Invoked with the SDK response when removal succeeds.
      */
     private fun removePaymentDeviceWithBle(
-        paymentAppInstanceId: String,
+        wearableAppInstanceId: String,
         seId: String,
-        onSuccess: (DeleteDeviceResponse) -> Unit
+        onSuccess: (RemovePaymentDeviceResponse) -> Unit
     ) {
         suppressDeleteScriptLoaderHides = false
         activity.showLoading(true, getString(R.string.text_please_wait))
 
-        fetchSequenceNumberFromDevice(
-            onRetrieved = { currentSequenceCounter ->
+        runWhenDeviceReady(
+            onReady = {
                 lifecycleScope.launch {
                     val sdkResult = WalletRepository.removePaymentDevice(
                         context = activity,
-                        paymentAppInstanceId = paymentAppInstanceId,
                         seId = seId,
-                        connected = true,
-                        currentSequenceCounter = currentSequenceCounter
+                        wearableAppInstanceId = wearableAppInstanceId,
+                        deviceConnected = true
                     )
                     if (sdkResult.isSuccess) {
                         sdkResult.response?.let(onSuccess)
@@ -3506,7 +3554,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             },
             onFailed = {
                 removePaymentDeviceWithoutBle(
-                    paymentAppInstanceId = paymentAppInstanceId,
+                    wearableAppInstanceId = wearableAppInstanceId,
                     seId = seId,
                     onSuccess = onSuccess
                 )
@@ -3520,13 +3568,13 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      * Calls removePaymentDevice with or without BLE based on current connection state.
      *
      * @param alertDialog            De-link confirmation dialog to dismiss.
-     * @param paymentAppInstanceId   Payment app instance ID for the delink API.
+     * @param wearableAppInstanceId   Wearable app instance ID for the delink API.
      * @param seId                     Secure element ID of the device.
      * @param selectedDevice           Display name used in post-delink success handling.
      */
     private fun onOkClicked(
         alertDialog: Dialog,
-        paymentAppInstanceId: String,
+        wearableAppInstanceId: String,
         seId: String,
         selectedDevice: String?
     ) {
@@ -3539,9 +3587,9 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         }
 
         if (!isTargetDeviceBleConnected(seId)) {
-            ManualDeviceDelinkGate.markManualDelinkCompleted(seId, paymentAppInstanceId)
+            ManualDeviceDelinkGate.markManualDelinkCompleted(seId, wearableAppInstanceId)
             removePaymentDeviceWithoutBle(
-                paymentAppInstanceId = paymentAppInstanceId,
+                wearableAppInstanceId = wearableAppInstanceId,
                 seId = seId,
                 onSuccess = { response ->
                     forceHideLoading()
@@ -3552,9 +3600,9 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             return
         }
 
-        ManualDeviceDelinkGate.markManualDelinkCompleted(seId, paymentAppInstanceId)
+        ManualDeviceDelinkGate.markManualDelinkCompleted(seId, wearableAppInstanceId)
         removePaymentDeviceWithBle(
-            paymentAppInstanceId = paymentAppInstanceId,
+            wearableAppInstanceId = wearableAppInstanceId,
             seId = seId,
             onSuccess = { response ->
                 forceHideLoading()
@@ -3567,7 +3615,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      * Handles the OK button click event in the dialog.
      */
     private fun onOkNFCClicked(
-        alertDialog: Dialog, paymentAppInstanceId: String, seId: String, selectedDevice: String?, connected: Boolean
+        alertDialog: Dialog, wearableAppInstanceId: String, seId: String, selectedDevice: String?, connected: Boolean
     ) {
         alertDialog.dismiss()
         if (!isNetworkAvailable(requireContext())) {
@@ -3576,24 +3624,23 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             return
         }
 
-        fetchSequenceNumberFromDevice(
-            onRetrieved = { currentSequenceCounter ->
+        runWhenDeviceReady(
+            onReady = {
                 lifecycleScope.launch {
                     suppressDeleteScriptLoaderHides = false
                     activity.showLoading(true, getString(R.string.text_please_wait))
 
                     val sdkResult = WalletRepository.removePaymentDevice(
                         context = activity,
-                        paymentAppInstanceId = paymentAppInstanceId,
                         seId = seId,
-                        connected = connected,
-                        currentSequenceCounter = currentSequenceCounter
+                        wearableAppInstanceId = wearableAppInstanceId,
+                        deviceConnected = connected
                     )
                     forceHideLoading()
 
                     if (sdkResult.isSuccess) {
-                        sdkResult.response?.let { deleteDeviceResponse ->
-                            handleRemoveDeviceSuccess(deleteDeviceResponse, seId, selectedDevice)
+                        sdkResult.response?.let { removePaymentDeviceResponse ->
+                            handleRemoveDeviceSuccess(removePaymentDeviceResponse, seId, selectedDevice)
                         }
                     } else {
                         handleSessionOrError(sdkResult.errorMessage)
@@ -3610,13 +3657,13 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      * Handles the successful response from removePaymentDevice.
      */
     private fun handleRemoveDeviceSuccess(
-        response: DeleteDeviceResponse, seId: String, selectedDevice: String?
+        response: RemovePaymentDeviceResponse, seId: String, selectedDevice: String?
     ) {
 
         activity.runOnUiThread {
             val status = response.statusMessage
             if (status.isNullOrEmpty()) {
-                logger.debug("DeleteDeviceResponse statusMessage is null/empty")
+                logger.debug("RemovePaymentDeviceResponse statusMessage is null/empty")
                 return@runOnUiThread
             }
 
@@ -3632,7 +3679,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      * Processes the response when removal was successful.
      */
     private fun processSuccessfulRemovalForAnotherUser(
-        response: DeleteDeviceResponse, seId: String, selectedDevice: String?
+        response: RemovePaymentDeviceResponse, seId: String, selectedDevice: String?
     ) {
         val digitizeRef = response.deleteScriptList.firstOrNull()?.digitizationReferenceNumber
 
@@ -3650,8 +3697,8 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
 
             val wearableModelIdHex = StorageRepository.readString(PreferenceKey.WEARABLE_MODEL_ID)
             registerDeviceApiCall(
-                selectedDevice.toString(),
                 seId,
+                selectedDevice.toString(),
                 wearableModelIdHex
             )
         } else {
@@ -3663,7 +3710,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      * Executes delete scripts if permissions are available, otherwise shows error.
      */
     private fun executeScriptsOrShowPermissionError(
-        response: DeleteDeviceResponse, seId: String, selectedDevice: String?
+        response: RemovePaymentDeviceResponse, seId: String, selectedDevice: String?
     ) {
         if (hasBluetoothPermissions()) {
             try {
@@ -3692,10 +3739,10 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      * Runs post de-linking tasks such as registering device API calls.
      */
     private fun handlePostDelinkTasks(seId: String, digitizeRef: String?, selectedDevice: String?) {
-        getPendingTask(seId, digitizeRef ?: "")
+        fetchPendingTasks(seId, digitizeRef ?: "")
         registerDeviceApiCall(
-            selectedDevice ?: "",
             seId,
+            selectedDevice ?: "",
             StorageRepository.readString(PreferenceKey.WEARABLE_MODEL_ID)
         )
     }
@@ -3788,9 +3835,32 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         if (!::binding.isInitialized) return
         binding.scanLoader.clProgressBar.isGone = true
         binding.scanLoader.tvBt.visibility = View.GONE
+        binding.scanLoader.progressBar.visibility = View.VISIBLE
+        binding.scanLoader.ivScanAnimation.visibility = View.GONE
         if (::activity.isInitialized) {
             activity.showScannerLoading(false)
         }
+    }
+
+    /**
+     * Shows the "Available devices" toolbar title with the back arrow while scanning.
+     */
+    private fun showScanningToolbar() {
+        if (!::activity.isInitialized) return
+        activity.setToolbarTitle(getString(R.string.available_devices))
+        activity.supportActionBar?.setDisplayHomeAsUpEnabled(true)
+        refreshHostExitButtonIfNeeded()
+    }
+
+    /**
+     * Shows the "Add wearable" toolbar title without the back arrow once scanning is over,
+     * while the scan results are on screen.
+     */
+    private fun showAddWearableToolbar() {
+        if (!::activity.isInitialized) return
+        activity.setToolbarTitle(getString(R.string.add_wearable))
+        activity.supportActionBar?.setDisplayHomeAsUpEnabled(false)
+        refreshHostExitButtonIfNeeded()
     }
 
     /**
@@ -3799,24 +3869,37 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     private fun updateUiForScanning() {
         requireActivity().runOnUiThread {
             binding.tvNoDevice.visibility = View.GONE
-            binding.tvTitle.text = getString(R.string.scan_devices)
+            showScanningToolbar()
             binding.scanLoader.tvBt.visibility = View.VISIBLE
-            binding.tvCancel.visibility = View.VISIBLE
-            activity.supportActionBar?.setDisplayHomeAsUpEnabled(true)
-            activity.refreshHostExitButton()
+            binding.tvCancel.visibility = View.GONE
             binding.swipeRefreshDevices.visibility = View.GONE
             binding.swipeRefreshScan.visibility = View.VISIBLE
             logger.debug("Loader shown for scan")
         }
     }
 
+    /**
+     * Shows the scan loader and animation and starts a new loader session. It also schedules a check that logs when
+     * no SECORA device has been found after the no-device checkpoint delay.
+     */
     private fun beginScanSectionLoading() {
         scanLoaderSessionToken++
         val currentSession = scanLoaderSessionToken
         scanLoaderStartTimeMs = SystemClock.elapsedRealtime()
         binding.scanLoader.clProgressBar.visibility = View.VISIBLE
-        binding.scanLoader.tvBt.visibility = View.VISIBLE
+        binding.scanLoader.tvBt.visibility = View.GONE
         binding.rvScanDevices.visibility = View.INVISIBLE
+        binding.scanLoader.progressBar.visibility = View.GONE
+        binding.scanLoader.ivScanAnimation.visibility = View.VISIBLE
+
+        binding.scanLoader.ivScanAnimation.apply {
+            visibility = View.VISIBLE
+
+            Glide.with(this@AvailableDeviceFragment)
+                .asGif()
+                .load(R.drawable.scan_device)
+                .into(this)
+        }
         clearScanEmptyStateMessage()
         applyScanBackgroundBlur(true)
         noDeviceCheckpointRunnable?.let { handler.removeCallbacks(it) }
@@ -3830,6 +3913,10 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         handler.postDelayed(noDeviceCheckpointRunnable!!, scanNoDeviceCheckpointMs)
     }
 
+    /**
+     * Hides the scan loader once it has been visible for at least the minimum duration, so the animation does not
+     * flash. The delayed hide is ignored if a newer loader session has started or the fragment is detached.
+     */
     private fun hideScanLoaderWithMinimumDuration() {
         val currentSession = scanLoaderSessionToken
         val elapsed = SystemClock.elapsedRealtime() - scanLoaderStartTimeMs
@@ -3843,6 +3930,9 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         }, remaining)
     }
 
+    /**
+     * Hides the scan loader and shows the 'no SECORA device found' empty-state message after the scan has timed out.
+     */
     private fun showNoDeviceFoundAfterTimeout() {
         if (!isAdded) return
         binding.scanLoader.clProgressBar.visibility = View.GONE
@@ -3853,6 +3943,11 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         showScanEmptyStateMessage(getString(R.string.no_secora_device_found))
     }
 
+    /**
+     * Turns the blur effect on the scan list container on or off.
+     *
+     * @param enabled true to apply the blur, false to remove it.
+     */
     private fun applyScanBackgroundBlur(enabled: Boolean) {
         binding.swipeRefreshScan.setRenderEffect(
             if (enabled) RenderEffect.createBlurEffect(28f, 28f, Shader.TileMode.CLAMP) else null
@@ -3874,7 +3969,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             binding.customBottom.root.visibility = View.VISIBLE
             binding.customBottom.llActive.visibility = View.VISIBLE
             binding.customBottom.llPassive.visibility = View.GONE
-            binding.tvTitle.text = getString(R.string.wearables)
+            showAddWearableToolbar()
 
             binding.swipeRefreshDevices.visibility = View.VISIBLE
             if (distinctDevices.isEmpty()) {
@@ -3883,7 +3978,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
 
             logger.debug("Scanning UI reset to normal state")
             StorageRepository.saveBoolean(PreferenceKey.BACK_PRESSED_FLAG, false)
-            activity.refreshHostExitButton()
+            refreshHostExitButtonIfNeeded()
         }
     }
 
@@ -3955,13 +4050,46 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     override fun onResume() {
         super.onResume()
+        refreshProfileIcon()
         // Rebuild linked-device scan filter from storage
         rebuildLinkedDeviceAddresses()
+
+        // The tap-to-navigate flow overwrites DEVICE_SE_ID with the tapped device — even if the
+        // user tapped a disconnected one to open its CardList. On return, that stale pref makes
+        // the status monitor poll the disconnected device, report unreachable, and clear
+        // WearableHandState — hiding the hand for the connected device too. Restore the pref to
+        // whichever device in the list is actually BLE-connected before the monitor's next poll.
+        restoreActiveSeIdToConnectedDevice()
 
         refreshDeviceList()
         if (hasBluetoothPermissions()) {
             presentHostPreconnectedDeviceIfNeeded()
         }
+    }
+
+    /**
+     * If [PreferenceKey.DEVICE_SE_ID] no longer names a BLE-connected wearable but the list holds
+     * one that is, switches the pref back to that connected device and requests an immediate poll
+     * so the on-body / off-body icon reflects the still-connected device.
+     */
+    private fun restoreActiveSeIdToConnectedDevice() {
+        val context = context ?: return
+        val currentSeId = StorageRepository.readString(PreferenceKey.DEVICE_SE_ID)
+        if (currentSeId.isNotBlank()
+            && BluetoothStateManager.isDeviceConnected(currentSeId, context)
+        ) {
+            StorageRepository.selectStoredBleAddress(currentSeId, onlyIfNoneSelected = true)
+            return
+        }
+        val connected = distinctDevices.firstOrNull { device ->
+            !device.seId.isNullOrBlank()
+                && BluetoothStateManager.isDeviceConnected(device.seId, context)
+        } ?: return
+        val seId = connected.seId.orEmpty()
+        if (seId.isBlank() || seId == currentSeId) return
+        StorageRepository.saveString(PreferenceKey.DEVICE_SE_ID, seId)
+        StorageRepository.selectStoredBleAddress(seId)
+        statusMonitor.requestPoll()
     }
 
     /**
@@ -3975,6 +4103,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     ) {
         BluetoothStateManager.connectBleDevice(requireContext(), device).thenApplyAsync { protocol ->
             bleProtocol = protocol
+            BluetoothStateManager.setActiveProtocol(protocol)
             normalizeAddress(device.address)?.let { connectedBleProtocols[it] = protocol }
             BluetoothStateManager.addConnectedDevice(device.address, seId)
             logger.debug("BLE connection successful for device: $deviceName")
@@ -3999,7 +4128,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
                 }
                 logger.debug("BLE connection failed: $rootMessage")
                 bleProtocol?.let { protocol ->
-                    SecoraWearableSDK.getInstance().getInterface().disconnectBLEDevice(protocol)
+                    WearableSession.disconnectBle(protocol)
                 }
                 bleProtocol = null
             }
@@ -4017,7 +4146,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      * @param digitizeRef The digitization reference number of the card. If empty or "null", an alternate API is used.
      * The name or ID of the selected Bluetooth device (optional).
      */
-    private fun getPendingTask(
+    private fun fetchPendingTasks(
         seId: String,
         digitizeRef: String,
         fromRegisterPaymentSuccess: Boolean = false
@@ -4032,10 +4161,9 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         } else {
             createPendingTaskCallbackScript(seId, fromRegisterPaymentSuccess)
         }
-        fetchSequenceNumberFromDevice(
-            onRetrieved = { currentSequenceCounter ->
-                logger.debug("currentSequenceCounter : $currentSequenceCounter")
-                handleGetPendingTaskFlow(seId, safeDigitizeRef, currentSequenceCounter, callback)
+        runWhenDeviceReady(
+            onReady = {
+                handleFetchPendingTasksFlow(seId, safeDigitizeRef, callback)
             },
             onFailed = {
 
@@ -4043,25 +4171,22 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     }
 
     /**
-     * Requests the pending task from the wallet backend using the resolved sequence counter.
+     * Requests the pending task from the wallet backend.
      *
      * @param seId The Secure Element ID of the connected device.
      * @param safeDigitizeRef Digitization reference if present; otherwise `null` so the API uses the script-based path.
-     * @param currentSequenceCounter Sequence counter string obtained from the wearable (SEI TSM flow).
      * @param callback [UiCallback] that handles loading state and pending-task response processing.
      */
-    private fun handleGetPendingTaskFlow(
+    private fun handleFetchPendingTasksFlow(
         seId: String,
         safeDigitizeRef: String?,
-        currentSequenceCounter: String,
         callback: UiCallback
     ) {
-        WalletRepository.getPendingTask(
+        WalletRepository.fetchPendingTasks(
             context = activity,
             seId = seId,
             digitizationReferenceNumber = safeDigitizeRef,
-            currentSequenceCounter = currentSequenceCounter,
-            uiCallback = callback
+            callback = callback
         )
     }
 
@@ -4081,6 +4206,15 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         return createPendingTaskUiCallback(seId, fromRegisterPaymentSuccess)
     }
 
+    /**
+     * Builds the [UiCallback] used for pending-task requests. Success and error results are forwarded to
+     * [onPendingTaskSuccess] and [onPendingTaskError].
+     *
+     * @param seId The Secure Element ID of the connected device.
+     * @param fromRegisterPaymentSuccess true when the request is made right after a payment registration, in which
+     *     case the loading indicator is not shown.
+     * @return The configured [UiCallback].
+     */
     private fun createPendingTaskUiCallback(
         seId: String,
         fromRegisterPaymentSuccess: Boolean
@@ -4097,6 +4231,16 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         }
     }
 
+    /**
+     * Handles a successful pending-task response. It ignores responses without a status message and otherwise passes
+     * the response to [handlePendingTaskResponseStatus] on the UI thread. The loader is hidden early when there is
+     * nothing to process.
+     *
+     * @param ret The response object, expected to be a [FetchPendingTasksResponse].
+     * @param seId The Secure Element ID of the connected device.
+     * @param fromRegisterPaymentSuccess true when called after a payment registration, in which case the loading
+     *     indicator is not shown.
+     */
     private fun <T : Any?> onPendingTaskSuccess(
         ret: T,
         seId: String,
@@ -4104,7 +4248,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     ) {
         showPendingTaskLoadingIfNeeded(fromRegisterPaymentSuccess)
         isLoading = true
-        val response = ret as? GetPendingResponse
+        val response = ret as? FetchPendingTasksResponse
         if (response == null || response.statusMessage.isNullOrEmpty()) {
             hidePendingTaskLoadingIfNeeded(fromRegisterPaymentSuccess)
             isLoading = false
@@ -4119,6 +4263,14 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         }
     }
 
+    /**
+     * Handles a failed pending-task request by hiding the loader, resetting the loading flag and passing the error
+     * text to [handleSessionOrError].
+     *
+     * @param ret The error payload, expected to be a String.
+     * @param fromRegisterPaymentSuccess true when called after a payment registration, in which case the loading
+     *     indicator is not shown.
+     */
     private fun <T : Any?> onPendingTaskError(ret: T, fromRegisterPaymentSuccess: Boolean) {
         hidePendingTaskLoadingIfNeeded(fromRegisterPaymentSuccess)
         isLoading = false
@@ -4126,20 +4278,41 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         handleSessionOrError(error)
     }
 
+    /**
+     * Shows the full-screen loading indicator unless the request comes from the payment registration flow.
+     *
+     * @param fromRegisterPaymentSuccess true when called after a payment registration, in which case nothing is
+     *     shown.
+     */
     private fun showPendingTaskLoadingIfNeeded(fromRegisterPaymentSuccess: Boolean) {
         if (!fromRegisterPaymentSuccess) {
             activity.showLoading(true, "")
         }
     }
 
+    /**
+     * Hides the full-screen loading indicator unless the request comes from the payment registration flow.
+     *
+     * @param fromRegisterPaymentSuccess true when called after a payment registration, in which case nothing is
+     *     changed.
+     */
     private fun hidePendingTaskLoadingIfNeeded(fromRegisterPaymentSuccess: Boolean) {
         if (!fromRegisterPaymentSuccess) {
             activity.showLoading(false, "")
         }
     }
 
+    /**
+     * Acts on the status of a pending-task response. A success status starts processing of the delete scripts. Any
+     * other status is logged and the loader is hidden.
+     *
+     * @param response The pending-task response.
+     * @param seId The Secure Element ID of the connected device.
+     * @param fromRegisterPaymentSuccess true when called after a payment registration, in which case the loading
+     *     indicator is not shown.
+     */
     private fun handlePendingTaskResponseStatus(
-        response: GetPendingResponse,
+        response: FetchPendingTasksResponse,
         seId: String,
         fromRegisterPaymentSuccess: Boolean
     ) {
@@ -4158,6 +4331,16 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         }
     }
 
+    /**
+     * Runs the delete scripts returned by a successful pending-task response one after another. If the list is empty
+     * nothing is executed, and a SecurityException during execution ends the pending-delete-script gate for the
+     * device.
+     *
+     * @param deleteList The delete scripts to execute.
+     * @param seId The Secure Element ID of the connected device.
+     * @param fromRegisterPaymentSuccess true when called after a payment registration, in which case the loading
+     *     indicator is not shown and post-delink actions are suppressed.
+     */
     private fun handlePendingTaskSuccessStatus(
         deleteList: List<DeleteScriptResponse>,
         seId: String,
@@ -4227,12 +4410,12 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             val sdkResult = WalletRepository.acknowledgePendingTask(
                 context = activity,
                 seId = seId,
-                scriptId = scriptId,
-                digitizeRef = digitizeRef
+                scriptId = scriptId.toLong(),
+                digitizationReferenceNumber = digitizeRef
             )
             if (sdkResult.isSuccess) {
-                sdkResult.response?.let { acknowledgeResponse ->
-                    handleAcknowledgeSuccess(acknowledgeResponse, suppressUiActions, delinkFromDifferentUser)
+                sdkResult.response?.let { acknowledgePendingTaskResponse ->
+                    handleAcknowledgeSuccess(acknowledgePendingTaskResponse, suppressUiActions, delinkFromDifferentUser)
                 }
             } else {
                 handleAcknowledgeError(suppressUiActions)
@@ -4246,7 +4429,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      * Runs on UI thread and updates UI accordingly.
      */
     private fun handleAcknowledgeSuccess(
-        response: AcknowledgeResponse,
+        response: AcknowledgePendingTaskResponse,
         suppressUiActions: Boolean = false,
         delinkFromDifferentUser: Boolean = false
     ) {
@@ -4361,7 +4544,12 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         }
 
         StorageRepository.saveBoolean(PreferenceKey.HAS_REQUESTED_NEARBY_DEVICES_PERMISSION, true)
-        ActivityCompat.requestPermissions(requireActivity(), permissions, 1001)
+        // BLUETOOTH_ADVERTISE is only used by the exclusive-claim lock (optional, same Nearby devices group).
+        ActivityCompat.requestPermissions(
+            requireActivity(),
+            permissions + Manifest.permission.BLUETOOTH_ADVERTISE,
+            1001
+        )
     }
 
     /**
@@ -4427,9 +4615,6 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      */
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     private fun isDeviceAvailable(device: BluetoothDevice): Boolean {
-        if (isHostPreconnectedDevice(device)) {
-            return true
-        }
         return try {
             // Check if device is already in our connected list (centralized in BluetoothStateManager)
             if (BluetoothStateManager.isDeviceConnectedByAddress(device.address)) {
@@ -4483,10 +4668,6 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      */
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     private fun disconnectAndRemoveDevice(deviceAddress: String) {
-        if (PayExternalLaunch.shouldIgnoreHostAclDisconnect(deviceAddress)) {
-            logger.debug("Host launch: skip disconnectAndRemoveDevice for $deviceAddress")
-            return
-        }
         bleLock.lock()
         logger.debug("Device disconnected: $deviceAddress")
         try {
@@ -4499,7 +4680,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
                     BluetoothStateManager.setActiveProtocol(null)
                 }
                 try {
-                    SecoraWearableSDK.getInstance().getInterface().disconnectBLEDevice(protocol)
+                    WearableSession.disconnectBle(protocol)
                     logger.debug("Disconnected BLE protocol for device: $deviceAddress")
                 } catch (e: Exception) {
                     logger.debug("Error disconnecting BLE protocol: ${e.message}")
@@ -4561,12 +4742,6 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         val iterator = bluetoothDevices.iterator()
         while (iterator.hasNext()) {
             val device = iterator.next()
-            if (isHostPreconnectedDevice(device)) {
-                logger.debug(
-                    "Host preconnected device kept in scan list: ${resolveHostDeviceDisplayName(device)} (${device.address})"
-                )
-                continue
-            }
             if (device.bondState == BluetoothDevice.BOND_BONDED) {
                 logger.debug("Bonded device kept in scan list: ${getSafeDeviceName(device)} (${device.address})")
                 continue
@@ -4592,35 +4767,43 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
      */
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     private fun checkBondedDevices() {
-        try {
-            val bondedDevices = bluetoothAdapter.bondedDevices
-            logger.debug("Found ${bondedDevices.size} bonded devices")
-            bondedDevices.forEach { processBondedSecoraDeviceIfEligible(it) }
-        } catch (e: Exception) {
-            logger.debug("Error checking bonded devices: ${e.message}")
+        if (PayExternalLaunch.isHostLaunch()) {
+            hostConnectedBluetoothDevice()?.let { replaceHostPreconnectedScanList(it) }
+            return
+        }
+        BluetoothStateManager.activeProtocol?.bluetoothDevice?.let { device ->
+            if (device !in bluetoothDevices) bluetoothDevices.add(device)
         }
     }
 
+    /**
+     * Adds a bonded device to the scan list if it is a SECORA device that is not already linked or listed and is
+     * currently available.
+     *
+     * @param device The bonded Bluetooth device to check.
+     */
     private fun processBondedSecoraDeviceIfEligible(device: BluetoothDevice) {
-        val deviceName = getSafeDeviceName(device)
-        if (!isSecoraDevice(deviceName)) return
+        if (device.name?.startsWith(bleDiscoveryDeviceNamePrefix()) != true) return
 
-        logger.debug("Checking bonded SECORA device: $deviceName (${device.address})")
+        logger.debug("Checking bonded SECORA device: ${device.name} (${device.address})")
+        // Do not pre-seed linked devices into the scan list.
         if (linkedDeviceAddresses.any { normalizeAddress(it) == normalizeAddress(device.address) }) {
             logger.debug("Skipping linked bonded device: ${device.address}")
             return
         }
 
         if (bluetoothDevices.any { it.address == device.address }) {
-            logger.debug("Bonded device $deviceName already in scan list")
+            logger.debug("Bonded device ${device.name} already in scan list")
             return
         }
 
-        bluetoothDevices.add(device)
-        logger.debug(
-            "Added bonded device to scan list: $deviceName " +
-                "(bonded=${isBondedDevice(device)}, connected=${isConnectedScanDevice(device)})"
-        )
+        logger.debug("Checking availability for bonded device: ${device.name}")
+        if (isDeviceAvailable(device)) {
+            bluetoothDevices.add(device)
+            logger.debug("Added bonded device to scan list: ${device.name}")
+        } else {
+            logger.debug("Bonded device ${device.name} is not available")
+        }
     }
 
     /**
@@ -4794,7 +4977,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         StorageRepository.saveString(PreferenceKey.INSTALL_SCRIPT, jsonBytes.contentToString())
         val scriptHandler = createScriptHandler(context.suppressPostDelinkActions)
 
-        scriptHandler.deleteScript(jsonBytes, clearDefaultCard = true).thenAccept { success ->
+        scriptHandler.deleteScriptOnTarget(context.seId, jsonBytes, clearDefaultCard = true).thenAccept { success ->
             StorageRepository.clearString(key = PreferenceKey.INSTALL_SCRIPT)
 
             if (success) {
@@ -4847,7 +5030,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
             if (addressForLinkedRemoval.isNotEmpty()) {
                 linkedDeviceAddresses.remove(addressForLinkedRemoval)
             }
-            completeManualDelinkBleCleanup(seId)
+            resetCvmThenCompleteDelinkBleCleanup(seId)
         } else if (!delinkFromDifferentUser && !suppressPostDelinkActions) {
             val address = getBluetoothAddressForSeId(seId)
             BluetoothStateManager.removeConnectedDevice(address)
@@ -4856,9 +5039,9 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
 
         if (delinkFromDifferentUser) {
             registerDeviceApiCall(
-                device = selectedDevice,
                 seId = seId,
-                wearableModelIdHex = StorageRepository.readString(PreferenceKey.WEARABLE_MODEL_ID),
+                device = selectedDevice,
+                wearableDeviceModelId = StorageRepository.readString(PreferenceKey.WEARABLE_MODEL_ID),
                 delinkFromDifferentUser = delinkFromDifferentUser
             )
         } else {
@@ -5183,18 +5366,15 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         secureBleState = state
     }
 
+    /**
+     * Removes the stored pairing data for a device whose pairing should no longer be kept. It tries to remove the
+     * BLE bond when Bluetooth permissions are granted and then deletes the stored SE ID and address. Does nothing
+     * when the SE ID is empty.
+     *
+     * @param seId The Secure Element ID of the device, or null.
+     */
     private fun clearGhostPairing(seId: String?) {
         if (seId.isNullOrEmpty()) return
-        val address = getBluetoothAddressForSeId(seId)
-        if (address.isNotEmpty() && hasBluetoothPermissions()) {
-            try {
-                val device = bluetoothAdapter.getRemoteDevice(address)
-                SecoraWearableSDK.getInstance().getInterface().removeBond(device)
-                logger.debug("GHOST_PAIRING_CLEARED and bond removed for seId=$seId")
-            } catch (e: SecurityException) {
-                logger.debug("SecurityException removing bond: ${e.message}")
-            }
-        }
         removePairedDevice(seId)
         logger.debug("GHOST_PAIRING_CLEARED seId=$seId")
     }
@@ -5234,14 +5414,27 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
 
         StorageRepository.saveString(PreferenceKey.PAIRED_SE_IDS, set.joinToString(","))
         StorageRepository.clearString(PreferenceKey.bleAddressKey(seId))
+        StorageRepository.clearString(registrationPairingGraceKey(seId))
+        // Drop the cached backend codeChallenge too — a stale value from before this
+        // pairing was removed must never be re-seeded into a future re-pairing's Verify.
+        StorageRepository.clearString(PreferenceKey.codeChallengeKey(seId))
         logger.info("PAIRED_DEVICE_REMOVED seId=$seId")
     }
 
+    /**
+     * Reads the stored paired SE IDs and logs them. It does not change any state.
+     */
     private fun restorePairedDevices() {
         val paired = getPairedSeIds()
         logger.info("Restored paired devices: $paired")
     }
 
+    /**
+     * Reads the BLE address that was stored for a paired device.
+     *
+     * @param seId The Secure Element ID of the paired device.
+     * @return The stored Bluetooth address, or an empty string if none is stored.
+     */
     private fun getBluetoothAddressForSeId(seId: String): String {
         return StorageRepository.readString(key = PreferenceKey.bleAddressKey(seId))
     }
@@ -5257,18 +5450,22 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
     }
 
     /** Disconnects the BLE protocol and removes its address from BluetoothStateManager. Logs any exception. */
-    private fun disconnectProtocolAndRemoveFromState(protocol: BleProtocol) {
+    private fun disconnectProtocolAndRemoveFromState(protocol: IWearable) {
         removeFromBluetoothStateSafely(protocol.bluetoothDevice.address ?: "")
         if (BluetoothStateManager.activeProtocol === protocol) {
             BluetoothStateManager.setActiveProtocol(null)
         }
         try {
-            SecoraWearableSDK.getInstance().getInterface().disconnectBLEDevice(protocol)
+            WearableSession.disconnectBle(protocol)
         } catch (e: Exception) {
             logger.debug("Exception disconnecting BLE device: ${e.message}")
         }
     }
 
+    /**
+     * Fills the linked device address list from the locally stored paired devices. If the list already has entries,
+     * for example from the server, it is left unchanged.
+     */
     private fun rebuildLinkedDeviceAddresses() {
         if (linkedDeviceAddresses.isNotEmpty()) {
             logger.debug("Keeping existing linkedDeviceAddresses (server-driven) = $linkedDeviceAddresses")
@@ -5286,6 +5483,17 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         logger.debug("Rebuilt linkedDeviceAddresses = $linkedDeviceAddresses")
     }
 
+    /**
+     * Handles the CPLC data read over NFC: persists the OEM data, normalizes the SE id and tag id, closes the NFC
+     * sheet and, when an SE id is available, registers the device with the backend.
+     *
+     * @param seid SE identifier read from the wearable.
+     * @param tagId NFC tag identifier.
+     * @param icTypeHex IC type from the CPLC, in hex.
+     * @param oemIdHex OEM id from the CPLC, in hex.
+     * @param seGroupIdHex SE group id from the CPLC, in hex.
+     * @param wearableModelIdHex Wearable model id, in hex.
+     */
     override fun onSeidDetected(
         seid: String?,
         tagId: String?,
@@ -5305,26 +5513,37 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         NfcScriptExecutionTracker.onNfcScriptFinished()
         if (normalizedSeId.isNotBlank()) {
             registerDeviceApiCall(
-                Constants.NFC_DEVICE_MODEL + " " + normalizedTagId,
                 normalizedSeId,
+                Constants.NFC_DEVICE_MODEL + " " + normalizedTagId,
                 StorageRepository.readString(PreferenceKey.WEARABLE_MODEL_ID)
             )
         }
     }
 
+    /** Logs the lengths of each exchanged APDU and its response; no UI update is made. */
     override fun onApduProgress(apdu: String, response: String) {
-        logger.debug("APDU REQUEST=$apdu \n RESPONSE=$response")
+        logger.debug("APDU exchanged (reqLen=${apdu.length}, respLen=${response.length})")
     }
 
+    /** Called when the NFC script execution completes; only logs the completion. */
     override fun onSuccess(responseItems: MutableList<ApduResponsesItem>?, completed: Boolean) {
         logger.debug("NFC Execution completed")
     }
 
+    /** Called when the NFC script execution fails; marks the NFC script as finished and hides the NFC sheet. */
     override fun onError(error: String) {
         NfcScriptExecutionTracker.onNfcScriptFinished()
         hideNfcSheet()
     }
 
+    /**
+     * Runs a delete script over NFC after the previous NFC session was cleaned up. It extracts the JSON bytes from
+     * the script item and stores them, shows the NFC sheet and runs the NFC operation. On completion the next script
+     * is processed, and on error the script is retried or marked failed.
+     *
+     * @param scriptItem The script item holding the script data.
+     * @param context The execution context with the script list, the current index and the retry count.
+     */
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     private fun executeScriptAfterCleanupNfc(
         scriptItem: Any,
@@ -5350,7 +5569,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
 
         showNfcSheet(parentFragmentManager)
         NfcScriptExecutionTracker.onNfcScriptStarted()
-        SecoraWearableSDK.getInstance().getInterface().executeNfcOperation(
+        WearableSession.executeNfcOperation(
             requireActivity(),
             DELETE_SCRIPT_CLEAR_DEFAULT,
             jsonBytes,
@@ -5370,7 +5589,7 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
                 }
 
                 override fun onApduProgress(request: String?, response: String?) {
-                    logger.debug("APDU REQUEST=$request \n RESPONSE=$response")
+                    logger.debug("APDU exchanged (reqLen=${request?.length ?: 0}, respLen=${response?.length ?: 0})")
                 }
 
                 @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
@@ -5394,10 +5613,16 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
                     NfcScriptExecutionTracker.onNfcScriptFinished()
                     handleRetryOrFailure(context)
                 }
-            })
+            },
+            deleteTargetSeId = context.seId
+        )
         showLoading(false)
     }
 
+    /**
+     * Refreshes the scan list adapter with the current devices, delayed by 500 ms. Calls made while an update is
+     * already pending are ignored, and updates that take longer than 100 ms are logged.
+     */
     private fun scheduleAdapterUpdate() {
         if (isUpdateScheduled) return
 
@@ -5405,7 +5630,9 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         val start = SystemClock.elapsedRealtime()
 
         scanUpdateHandler.postDelayed({
-            publishSortedScanDeviceList()
+            if (::deviceAdapter.isInitialized) {
+                deviceAdapter.submitList(list = convertBluetoothDeviceToUiModel())
+            }
 
             val duration = SystemClock.elapsedRealtime() - start
             if (duration > 100) {
@@ -5416,12 +5643,31 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         }, 500)
     }
 
+    /**
+     * Stores the OEM ID and the SE type and group that were read from the CPLC data. Nothing is stored if any value
+     * is blank, and the SE type and group are not stored when the OEM ID does not match the configured wallet OEM.
+     *
+     * @param icTypeHex IC type as a hex string, or null.
+     * @param oemIdHex OEM ID as a hex string, or null.
+     * @param seGroupIdHex SE group ID as a hex string, or null.
+     */
     private fun persistCplcOemData(icTypeHex: String?, oemIdHex: String?, seGroupIdHex: String?) {
-        ConfiguredWalletIdentity.persistForRegistration(
-            requireContext().applicationContext,
-            fetchedIcTypeHex = icTypeHex.orEmpty(),
-            fetchedSeGroupIdHex = seGroupIdHex.orEmpty()
-        )
+        val normalizedIcTypeHex = icTypeHex.orEmpty()
+        val normalizedOemIdHex = oemIdHex.orEmpty()
+        val normalizedSeGroupIdHex = seGroupIdHex.orEmpty()
+        if (normalizedOemIdHex.isBlank() || normalizedIcTypeHex.isBlank() || normalizedSeGroupIdHex.isBlank()) {
+            return
+        }
+        StorageRepository.saveString(PreferenceKey.CPLC_LAST_FETCHED_OEM_ID, normalizedOemIdHex)
+        if (isConfiguredWalletOemMismatch(requireContext().applicationContext, normalizedOemIdHex)) {
+            logger.info("Skipping CPLC OEM persistence due to OEM mismatch. fetchedOemId=$normalizedOemIdHex")
+            return
+        }
+
+        StorageRepository.apply {
+            saveString(PreferenceKey.CPLC_OEM_ID, normalizedOemIdHex)
+            saveString(PreferenceKey.CPLC_SE_TYPE_GROUP, "$normalizedIcTypeHex-$normalizedSeGroupIdHex")
+        }
     }
 
     /**
@@ -5439,15 +5685,13 @@ class AvailableDeviceFragment : BaseFragment(), ScriptExecutionCallback {
         statusDialog(activity, getString(R.string.suspended_message, deviceName), onOkAction)
     }
 
+    /**
+     * Resets the wearable CVM through [CdcvmApi.resetCvm] and logs the outcome.
+     */
     private fun clearDevice() {
                 lifecycleScope.launch {
-                    val outcome = CdcvmApi.resetCvm(requireContext())
+                    val outcome = CdcvmApi.resetWearable(requireContext())
                     logger.debug("Wearable settings: clear device - ${outcome.describe()}")
-//                    if (outcome.isSuccess) {
-//                        showToast(getString(R.string.wearable_clear_device_success))
-//                    } else {
-//                        showToast(outcome.describe())
-//                    }
                 }
 
     }

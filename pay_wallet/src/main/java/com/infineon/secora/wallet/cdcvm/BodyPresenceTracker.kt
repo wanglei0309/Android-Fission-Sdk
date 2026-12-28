@@ -2,9 +2,13 @@
 //
 // SPDX-License-Identifier: MIT
 
+/**
+ * Description: BodyPresenceTracker.kt debounces the wearable body-status samples into a stable on-body, off-body or
+ * unknown presence value that the UI and the off-body gate read.
+ **/
 package com.infineon.secora.wallet.cdcvm
 
-import com.infineon.secora.wearable.cdcvm.SkyfallBodyStatus
+import com.infineon.secora.wearable.cdcvm.CvmBleStatus
 
 /**
  * Debounces the noisy Skyfall body-status feed into a stable [Presence] for the UI and the
@@ -37,7 +41,7 @@ class BodyPresenceTracker(private val offBodyThreshold: Int = DEFAULT_OFF_BODY_T
      * - Off-body sample: resolve immediately unless currently on-body, in which case wait for
      *   [offBodyThreshold] consecutive off-body samples before flipping.
      */
-    fun update(status: SkyfallBodyStatus): Presence {
+    fun update(status: CvmBleStatus): Presence {
         if (!status.isAvailable) {
             return current
         }

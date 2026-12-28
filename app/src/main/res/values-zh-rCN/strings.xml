@@ -290,4 +290,10 @@ c
     <string name="pay_secora_channel_preparing">正在建立 SECORA 通道…</string>
     <string name="pay_secora_channel_failed">SECORA 通道建立失败: %1$s</string>
 
+    <!-- OTA 升级 -->
+    <string name="ota_file_path_label">文件路径:</string>
+    <string name="ota_start_firmware">开始(固件)</string>
+    <string name="ota_start_dial">开始(表盘)</string>
+    <string name="ota_repeat_firmware">重复升级固件(延时40S)</string>
+
 </resources>

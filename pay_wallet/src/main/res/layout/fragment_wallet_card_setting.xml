@@ -13,37 +13,11 @@
     android:layout_height="wrap_content"
     android:layout_gravity="center_vertical">
 
-    <TextView
-        android:id="@+id/tvPending1"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="10dp"
-        android:layout_marginTop="40dp"
-        android:padding="10dp"
-        android:text="@string/pending_status_msg1"
-        android:textAppearance="@style/TextStyle18Green"
-        android:visibility="gone"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
-
-    <TextView
-        android:id="@+id/tvPending2"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="10dp"
-        android:paddingStart="10dp"
-        android:paddingEnd="10dp"
-        android:text="@string/pending_status_msg2"
-        android:textAppearance="@style/TextStyle18GreenRegular"
-        android:visibility="gone"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@+id/tvPending1" />
-
     <ScrollView
         android:id="@+id/cl_card"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        app:layout_constraintTop_toBottomOf="@+id/tvPending2">
+        app:layout_constraintTop_toTopOf="parent">
 
         <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="match_parent"
@@ -51,195 +25,265 @@
             android:background="@color/white"
             android:orientation="vertical"
             android:paddingBottom="@dimen/dp10">
+            <TextView
+                android:id="@+id/tvPending1"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/dp10"
+                android:layout_marginTop="@dimen/dp10"
+                android:padding="@dimen/dp10"
+                android:text="@string/pending_status_msg1"
+                android:textAppearance="@style/TextStyle18Green"
+                android:visibility="gone"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent" />
 
+            <TextView
+                android:id="@+id/tvPending2"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/dp10"
+                android:paddingStart="@dimen/dp10"
+                android:paddingEnd="@dimen/dp10"
+                android:text="@string/pending_status_msg2"
+                android:textAppearance="@style/TextStyle18GreenRegular"
+                android:visibility="gone"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/tvPending1" />
+
+
+            <TextView
+                android:id="@+id/tv_card_status"
+                android:layout_width="@dimen/dp0"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/dp20"
+                android:layout_marginTop="@dimen/dp12"
+                android:layout_marginEnd="@dimen/dp15"
+                android:text="@string/settings_text1"
+                android:textAppearance="@style/TextStyle16BlackRegular"
+                android:textSize="@dimen/sp16"
+                app:layout_constraintEnd_toStartOf="@+id/customSwitch1"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/tvPending2" />
 
             <androidx.constraintlayout.widget.ConstraintLayout
                 android:id="@+id/customSwitch1"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:layout_marginTop="20dp"
-                android:background="@drawable/bg_toggle_container"
+                android:layout_width="@dimen/dp48"
+                android:layout_height="@dimen/dp28"
+                android:layout_marginEnd="@dimen/dp20"
+                android:background="@drawable/bg_on_selected"
                 android:clickable="true"
                 android:focusable="true"
-                app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toTopOf="parent">
+                android:padding="@dimen/dp3"
+                app:layout_constraintBottom_toBottomOf="@id/tv_card_status"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintTop_toTopOf="@id/tv_card_status">
 
                 <TextView
                     android:id="@+id/onText"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="2dp"
-                    android:background="@drawable/bg_on_selected"
-                    android:gravity="center"
-                    android:paddingStart="15dp"
-                    android:paddingTop="10dp"
-                    android:paddingEnd="15dp"
-                    android:paddingBottom="10dp"
-                    android:text="@string/on"
-                    android:textAppearance="@style/TextStyle14GreenBold"
-                    android:textColor="@color/white"
-                    android:textSize="@dimen/sp14"
+                    android:layout_width="@dimen/dp22"
+                    android:layout_height="@dimen/dp22"
+                    android:background="@android:color/transparent"
                     app:layout_constraintBottom_toBottomOf="parent"
-                    app:layout_constraintEnd_toStartOf="@+id/offText"
                     app:layout_constraintStart_toStartOf="parent"
                     app:layout_constraintTop_toTopOf="parent" />
 
                 <TextView
                     android:id="@+id/offText"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="2dp"
-                    android:gravity="center"
-                    android:paddingStart="15dp"
-                    android:paddingTop="10dp"
-                    android:paddingEnd="15dp"
-                    android:paddingBottom="10dp"
-                    android:text="@string/off"
-                    android:textAppearance="@style/TextStyle14LightBlackBold"
-                    android:textSize="@dimen/sp14"
+                    android:layout_width="@dimen/dp22"
+                    android:layout_height="@dimen/dp22"
+                    android:background="@drawable/status_dot"
                     app:layout_constraintBottom_toBottomOf="parent"
-                    app:layout_constraintStart_toEndOf="@id/onText"
+                    app:layout_constraintEnd_toEndOf="parent"
                     app:layout_constraintTop_toTopOf="parent" />
             </androidx.constraintlayout.widget.ConstraintLayout>
 
-            <TextView
-                android:id="@+id/tv_card_status"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:layout_marginTop="20dp"
-                android:layout_marginEnd="10dp"
-                android:text="@string/settings_text1"
-                android:textAppearance="@style/TextStyle16BlackRegular"
-                android:textSize="@dimen/sp16"
-                app:layout_constraintBottom_toBottomOf="@id/customSwitch1"
-                app:layout_constraintStart_toEndOf="@+id/customSwitch1"
-                app:layout_constraintTop_toTopOf="parent" />
-
-            <RadioButton
-                android:id="@+id/default_card_btn"
-                android:layout_width="wrap_content"
-                android:layout_height="44dp"
-                android:layout_marginStart="12dp"
-                android:layout_marginTop="20dp"
-                android:background="@drawable/radio_card_background"
-                android:button="@null"
-                android:checked="true"
-                android:drawableStart="@drawable/custom_radio_indicator"
-                android:drawablePadding="4dp"
-                android:gravity="center_vertical"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:text="@string/text_default"
-                android:textColor="@color/radio_text_selector"
-                android:textSize="14sp"
-                android:textStyle="bold"
+            <View
+                android:id="@+id/divider_card_status"
+                android:layout_width="@dimen/dp0"
+                android:layout_height="@dimen/dp1"
+                android:layout_marginStart="@dimen/dp20"
+                android:layout_marginTop="@dimen/dp12"
+                android:layout_marginEnd="@dimen/dp20"
+                android:background="@color/lightGrey"
+                app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toBottomOf="@id/customSwitch1" />
 
             <TextView
-                android:layout_width="wrap_content"
+                android:id="@+id/tv_default_card"
+                android:layout_width="@dimen/dp0"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:layout_marginTop="20dp"
-                android:layout_marginEnd="10dp"
+                android:layout_marginStart="@dimen/dp20"
+                android:layout_marginTop="@dimen/dp12"
+                android:layout_marginEnd="@dimen/dp15"
                 android:text="@string/settings_text2"
                 android:textAppearance="@style/TextStyle16BlackRegular"
                 android:textSize="@dimen/sp16"
-                app:layout_constraintBottom_toBottomOf="@id/default_card_btn"
-                app:layout_constraintStart_toEndOf="@+id/default_card_btn"
-                app:layout_constraintTop_toBottomOf="@id/customSwitch1" />
+                app:layout_constraintEnd_toStartOf="@+id/default_card_btn"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@id/divider_card_status" />
 
             <androidx.constraintlayout.widget.ConstraintLayout
-                android:id="@+id/customSwitch3"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:layout_marginTop="20dp"
+                android:id="@+id/default_card_btn"
+                android:layout_width="@dimen/dp48"
+                android:layout_height="@dimen/dp28"
+                android:layout_marginEnd="@dimen/dp20"
                 android:background="@drawable/bg_toggle_container"
                 android:clickable="true"
                 android:focusable="true"
+                android:padding="@dimen/dp3"
+                app:layout_constraintBottom_toBottomOf="@id/tv_default_card"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintTop_toTopOf="@id/tv_default_card">
+
+                <TextView
+                    android:id="@+id/onText2"
+                    android:layout_width="@dimen/dp22"
+                    android:layout_height="@dimen/dp22"
+                    android:background="@drawable/status_dot"
+                    app:layout_constraintBottom_toBottomOf="parent"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintTop_toTopOf="parent" />
+
+                <TextView
+                    android:id="@+id/offText2"
+                    android:layout_width="@dimen/dp22"
+                    android:layout_height="@dimen/dp22"
+                    android:background="@android:color/transparent"
+                    app:layout_constraintBottom_toBottomOf="parent"
+                    app:layout_constraintEnd_toEndOf="parent"
+                    app:layout_constraintTop_toTopOf="parent" />
+            </androidx.constraintlayout.widget.ConstraintLayout>
+
+            <View
+                android:id="@+id/divider_default_card"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/dp1"
+                android:layout_marginStart="@dimen/dp20"
+                android:layout_marginTop="@dimen/dp12"
+                android:layout_marginEnd="@dimen/dp20"
+                android:background="@color/lightGrey"
+                app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@id/default_card_btn">
+                app:layout_constraintTop_toBottomOf="@id/default_card_btn" />
+
+
+            <TextView
+                android:id="@+id/tv_notification"
+                android:layout_width="@dimen/dp0"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/dp20"
+                android:layout_marginTop="@dimen/dp12"
+                android:layout_marginEnd="@dimen/dp15"
+                android:text="@string/settings_text3"
+                android:textAppearance="@style/TextStyle16BlackRegular"
+                android:textSize="@dimen/sp16"
+                app:layout_constraintEnd_toStartOf="@+id/customSwitch3"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@id/divider_default_card" />
+
+            <androidx.constraintlayout.widget.ConstraintLayout
+                android:id="@+id/customSwitch3"
+                android:layout_width="@dimen/dp48"
+                android:layout_height="@dimen/dp28"
+                android:layout_marginEnd="@dimen/dp20"
+                android:background="@drawable/bg_on_selected"
+                android:clickable="true"
+                android:focusable="true"
+                android:padding="@dimen/dp3"
+                app:layout_constraintBottom_toBottomOf="@id/tv_notification"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintTop_toTopOf="@id/tv_notification">
 
                 <TextView
                     android:id="@+id/onText3"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="2dp"
-                    android:background="@drawable/bg_on_selected"
-                    android:gravity="center"
-                    android:paddingStart="15dp"
-                    android:paddingTop="10dp"
-                    android:paddingEnd="15dp"
-                    android:paddingBottom="10dp"
-                    android:text="@string/on"
-                    android:textAppearance="@style/TextStyle14GreenBold"
-                    android:textColor="@color/white"
-                    android:textSize="@dimen/sp14"
+                    android:layout_width="@dimen/dp22"
+                    android:layout_height="@dimen/dp22"
+                    android:background="@android:color/transparent"
                     app:layout_constraintBottom_toBottomOf="parent"
-                    app:layout_constraintEnd_toStartOf="@+id/offText3"
                     app:layout_constraintStart_toStartOf="parent"
                     app:layout_constraintTop_toTopOf="parent" />
 
                 <TextView
                     android:id="@+id/offText3"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="2dp"
-                    android:gravity="center"
-                    android:paddingStart="15dp"
-                    android:paddingTop="10dp"
-                    android:paddingEnd="15dp"
-                    android:paddingBottom="10dp"
-                    android:text="@string/off"
-                    android:textAppearance="@style/TextStyle14LightBlackBold"
-                    android:textSize="@dimen/sp14"
+                    android:layout_width="@dimen/dp22"
+                    android:layout_height="@dimen/dp22"
+                    android:background="@drawable/status_dot"
                     app:layout_constraintBottom_toBottomOf="parent"
-                    app:layout_constraintStart_toEndOf="@id/onText3"
+                    app:layout_constraintEnd_toEndOf="parent"
                     app:layout_constraintTop_toTopOf="parent" />
             </androidx.constraintlayout.widget.ConstraintLayout>
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:layout_marginTop="20dp"
-                android:layout_marginEnd="10dp"
-                android:text="@string/settings_text3"
-                android:textAppearance="@style/TextStyle16BlackRegular"
-                android:textSize="@dimen/sp16"
-                app:layout_constraintBottom_toBottomOf="@id/customSwitch3"
-                app:layout_constraintStart_toEndOf="@+id/customSwitch3"
-                app:layout_constraintTop_toBottomOf="@id/default_card_btn" />
+            <View
+                android:id="@+id/divider_notification"
+                android:layout_width="@dimen/dp0"
+                android:layout_height="@dimen/dp1"
+                android:layout_marginStart="@dimen/dp20"
+                android:layout_marginTop="@dimen/dp12"
+                android:layout_marginEnd="@dimen/dp20"
+                android:background="@color/lightGrey"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@id/customSwitch3" />
 
             <TextView
                 android:id="@+id/updateNickname"
-                android:layout_width="wrap_content"
+                android:layout_width="@dimen/dp0"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="25dp"
-                android:drawablePadding="15dp"
+                android:layout_marginStart="@dimen/dp20"
+                android:layout_marginTop="@dimen/dp12"
+                android:layout_marginEnd="@dimen/dp20"
+                android:gravity="center_vertical"
                 android:text="@string/update_card_nickname"
-                android:textAppearance="@style/TextStyle18Green"
-                android:textSize="@dimen/sp18"
-                app:drawableStartCompat="@drawable/outline_edit_24"
-                app:layout_constraintStart_toStartOf="@id/customSwitch3"
-                app:layout_constraintTop_toBottomOf="@+id/customSwitch3" />
+                android:textAppearance="@style/TextStyle16BlackRegular"
+                android:textSize="@dimen/sp16"
+                android:drawablePadding="@dimen/dp15"
+                android:clickable="true"
+                android:focusable="true"
+                android:background="?android:attr/selectableItemBackground"
+                app:drawableEndCompat="@drawable/outline_edit_24"
+                android:drawableTint="@color/black"
+                app:drawableTint="@color/black"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/divider_notification" />
+
+            <View
+                android:id="@+id/divider_update_nickname"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/dp1"
+                android:layout_marginStart="@dimen/dp20"
+                android:layout_marginTop="@dimen/dp12"
+                android:layout_marginEnd="@dimen/dp20"
+                android:background="@color/lightGrey"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@id/updateNickname" />
 
             <TextView
                 android:id="@+id/removeCard"
-                android:layout_width="wrap_content"
+                android:layout_width="@dimen/dp0"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="25dp"
-                android:drawablePadding="15dp"
+                android:layout_marginStart="@dimen/dp20"
+                android:layout_marginTop="@dimen/dp12"
+                android:layout_marginEnd="@dimen/dp20"
+                android:layout_marginBottom="@dimen/dp20"
                 android:gravity="center_vertical"
                 android:text="@string/remove_card"
-                android:textAppearance="@style/TextStyle18Green"
-                android:textSize="@dimen/sp18"
-                app:drawableStartCompat="@drawable/ic_delete"
-                app:layout_constraintStart_toStartOf="@id/customSwitch3"
-                app:layout_constraintTop_toBottomOf="@+id/updateNickname" />
+                android:textAppearance="@style/TextStyle16BlackRegular"
+                android:textSize="@dimen/sp16"
+                android:drawablePadding="@dimen/dp15"
+                android:clickable="true"
+                android:focusable="true"
+                android:background="?android:attr/selectableItemBackground"
+                app:drawableEndCompat="@drawable/ic_delete"
+                android:drawableTint="@color/black"
+                app:drawableTint="@color/black"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/divider_update_nickname" />
         </androidx.constraintlayout.widget.ConstraintLayout>
     </ScrollView>
 </androidx.constraintlayout.widget.ConstraintLayout>

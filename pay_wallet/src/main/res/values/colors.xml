@@ -46,4 +46,9 @@
     <color name="purple_700">#FF3700B3</color>
     <color name="teal_200">#FF03DAC5</color>
     <color name="teal_700">#FF018786</color>
+<color name="statusChipInactiveLight">#BFBBBB</color>
+<color name="bluetooth_disconnected">#8D8786</color>
+<color name="view_line_color">#E8E8E8</color>
+<color name="orange">#F08C00</color>
+<color name="cardStatusSuspended">#E53935</color>
 </resources>

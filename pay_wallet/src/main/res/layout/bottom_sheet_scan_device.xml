@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SPDX-FileCopyrightText: 2025 Infineon Technologies AG
+  SPDX-License-Identifier: MIT
+
+  Description: bottom_sheet_scan_device.xml defines the bottom sheet layout for adding a new device.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_rounded_top"
+    android:orientation="vertical"
+    android:paddingTop="@dimen/dp24"
+    android:paddingBottom="@dimen/dp24">
+
+    <TextView
+        android:id="@+id/tv_title"
+        style="@style/TextStyle600"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/dp24"
+        android:layout_marginEnd="@dimen/dp24"
+        android:text="@string/add_a_new_device"
+        android:textColor="@color/light_black"
+        android:textSize="@dimen/sp18" />
+
+    <TextView
+        android:id="@+id/tv_subtitle"
+        style="@style/TextStyle400"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/dp4"
+        android:layout_marginStart="@dimen/dp24"
+        android:layout_marginEnd="@dimen/dp24"
+        android:text="@string/choose_how_to_connect_device"
+        android:textColor="@color/darkGrey"
+        android:textSize="@dimen/sp14" />
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/dp1"
+        android:layout_marginTop="@dimen/dp24"
+        android:background="@color/bluetooth_device_select_background" />
+
+    <LinearLayout
+        android:id="@+id/btn_scan_nearby"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="?attr/selectableItemBackground"
+        android:clickable="true"
+        android:layout_marginStart="@dimen/dp24"
+        android:layout_marginEnd="@dimen/dp24"
+        android:layout_marginTop="@dimen/dp8"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingTop="@dimen/dp12"
+        android:paddingBottom="@dimen/dp12">
+
+        <ImageView
+            android:layout_width="@dimen/dp24"
+            android:layout_height="@dimen/dp24"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_bluetooth"
+            app:tint="@color/light_black" />
+
+        <TextView
+            style="@style/TextStyle400"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/dp16"
+            android:text="@string/scan_nearby_device"
+            android:textColor="@color/light_black"
+            android:textSize="@dimen/sp16" />
+
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/dp1"
+        android:background="@color/bluetooth_device_select_background" />
+
+    <LinearLayout
+        android:id="@+id/btn_cancel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/dp24"
+        android:layout_marginEnd="@dimen/dp24"
+        android:layout_marginTop="@dimen/dp8"
+        android:background="?attr/selectableItemBackground"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingTop="@dimen/dp12"
+        android:paddingBottom="@dimen/dp12">
+
+        <ImageView
+            android:layout_width="@dimen/dp16"
+            android:layout_height="@dimen/dp16"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_close_cancel"
+            app:tint="@color/light_black" />
+
+        <TextView
+            style="@style/TextStyle400"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/dp20"
+            android:text="@string/cancel"
+            android:textColor="@color/light_black"
+            android:textSize="@dimen/sp16" />
+
+    </LinearLayout>
+
+</LinearLayout>

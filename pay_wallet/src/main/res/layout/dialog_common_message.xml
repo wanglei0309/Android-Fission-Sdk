@@ -9,16 +9,17 @@
   elevation, and padding for a visually distinct dialog appearance.
 -->
 <androidx.cardview.widget.CardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
-    android:background="@drawable/back_dialog"
     app:cardBackgroundColor="@color/dialog_background"
-    android:elevation="@dimen/dp15"
+    app:cardCornerRadius="@dimen/dp5"
+    app:cardElevation="@dimen/dp5"
+    app:cardPreventCornerOverlap="false"
+    app:cardUseCompatPadding="true"
     app:layout_constraintTop_toTopOf="parent">
 
     <LinearLayout
-        xmlns:android="http://schemas.android.com/apk/res/android"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@drawable/back_dialog"
@@ -31,7 +32,7 @@
             android:layout_gravity="center"
             android:layout_marginTop="@dimen/dp10"
             android:gravity="center"
-            android:text="@string/text_secora_wallet"
+            android:text="@string/dialog_title"
             android:textAppearance="@style/TextStyle16Black" />
 
         <TextView
@@ -50,7 +51,7 @@
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:layout_marginTop="@dimen/dp10"
-            android:background="@color/statusChipInactive" />
+            android:background="@color/statusChipInactiveLight" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -73,7 +74,7 @@
                 android:id="@+id/view"
                 android:layout_width="1dp"
                 android:layout_height="match_parent"
-                android:background="@color/statusChipInactive" />
+                android:background="@color/statusChipInactiveLight" />
 
             <TextView
                 android:id="@+id/txtCancel"

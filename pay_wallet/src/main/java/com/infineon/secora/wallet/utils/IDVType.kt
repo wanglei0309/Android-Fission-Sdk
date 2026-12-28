@@ -1,45 +1,54 @@
+// SPDX-FileCopyrightText: 2026 Infineon Technologies AG
+//
+// SPDX-License-Identifier: MIT
+
+/**
+ * Description: IDVType.kt is an enum of the identity verification (IDV) methods a user can choose for a card, with
+ * the string value of each method and the action the app takes for it (generate OTP, launch browser, dial number or
+ * launch intent).
+ **/
 package com.infineon.secora.wallet.utils
 
 enum class IDVType(val idvType: String) {
 
     /**
-     * Call generateOTP
-     * Used when the user opts for OTP through SMS for verification.
+     * Call generateAuthenticationCode
+     * Used when the user opts for authentication Code through SMS for verification.
      */
     OTP_SMS("OTP_SMS"),
 
     /**
-     * Call generateOTP
-     * Used when the user opts for OTP through email for verification.
+     * Call generateAuthenticationCode
+     * Used when the user opts for authentication Code through email for verification.
      */
     OTP_EMAIL("OTP_EMAIL"),
 
     /**
-     * Used when the user opts for OTP through online banking for verification.
+     * Used when the user opts for authentication Code through online banking for verification.
      */
     OTP_ONLINE_BANKING("OTP_ONLINE_BANKING"),
 
     /**
-     * Call generateOTP
-     * Used when the user opts for OTP through cardholder number.
+     * Call generateAuthenticationCode
+     * Used when the user opts for authentication Code through cardholder number.
      */
     TEXT_TO_CARDHOLDER_NUMBER("TEXT_TO_CARDHOLDER_NUMBER"),
 
     /**
-     * Call generateOTP
-     * Used when the user opts for OTP through cardholder address.
+     * Call generateAuthenticationCode
+     * Used when the user opts for authentication Code through cardholder address.
      */
     EMAIL_TO_CARDHOLDER_ADDRESS("EMAIL_TO_CARDHOLDER_ADDRESS"),
 
     /**
-     * Call generateOTP
-     * Used when the user opts for OTP through outbound call.
+     * Call generateAuthenticationCode
+     * Used when the user opts for authentication Code through outbound call.
      */
     OUTBOUND_CALL("OUTBOUND_CALL"),
 
     /**
-     * Call generateOTP
-     * Used when the user opts for OTP through mobile phone number.
+     * Call generateAuthenticationCode
+     * Used when the user opts for authentication Code through mobile phone number.
      */
     MASKED_MOBILE_PHONE_NUMBER("MASKED_MOBILE_PHONE_NUMBER"),
 
@@ -79,6 +88,12 @@ enum class IDVType(val idvType: String) {
      * Used when the user opts for app-to-app verification.
      */
     APP_TO_APP("APP_TO_APP"),
+
+    /**
+     * Launch intent
+     * Used when the user opts for app-to-web verification.
+     */
+    APP_TO_WEB("APP_TO_WEB"),
 
     /**
      * Launch intent

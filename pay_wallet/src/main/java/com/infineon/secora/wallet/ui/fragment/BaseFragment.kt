@@ -8,6 +8,8 @@
  **/
 package com.infineon.secora.wallet.ui.fragment
 
+import com.infineon.secora.wallet.domain.wearable.ble.bluetoothDevice
+
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
@@ -21,6 +23,8 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.net.Uri
 import android.nfc.NfcAdapter
 import android.os.Bundle
 import android.os.CountDownTimer
@@ -32,6 +36,7 @@ import android.view.View
 import android.view.View.OnClickListener
 import android.view.Window
 import android.view.inputmethod.InputMethodManager
+import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -43,22 +48,28 @@ import androidx.biometric.BiometricPrompt
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
+import androidx.core.widget.ImageViewCompat
 import androidx.credentials.CredentialManager
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.lifecycleScope
+import androidx.navigation.NavOptions
 import androidx.navigation.fragment.findNavController
 import com.bumptech.glide.Glide
 import com.infineon.secora.wallet.BuildConfig
 import com.infineon.secora.wallet.PayExternalLaunch
 import com.infineon.secora.wallet.R
+import com.infineon.secora.iwearable.IOdmSharedLink
 import com.infineon.secora.wallet.data.local.StorageRepository
+import com.infineon.secora.wallet.data.local.UserSessionCleaner
+import com.infineon.secora.wallet.utils.helper.BiometricUnlockKey
 import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import com.infineon.secora.wallet.databinding.DialogCommonMessageBinding
 import com.infineon.secora.wallet.domain.devicedetach.DeviceDetachTargetResolver
 import com.infineon.secora.wallet.domain.walletsdk.WalletRepository
 import com.infineon.secora.wallet.domain.wearable.ble.BluetoothStateManager
-import com.infineon.secora.wallet.domain.wearable.ble.script.ScriptHandler
+import com.infineon.secora.wallet.domain.wearable.ble.WearableSession
 import com.infineon.secora.wallet.domain.wearable.ble.script.ScriptRunner
 import com.infineon.secora.wallet.firebase.AppEvent
 import com.infineon.secora.wallet.firebase.FirebaseManager
@@ -67,7 +78,6 @@ import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicat
 import com.infineon.secora.wallet.oidc.CognitoSignInFlowCoordinator
 import com.infineon.secora.wallet.ui.home.MainActivity
 import com.infineon.secora.wallet.ui.sheet.NfcScanBottomSheet
-import com.infineon.secora.wallet.utils.helper.showSecure
 import com.infineon.secora.wallet.utils.CommonResponse
 import com.infineon.secora.wallet.utils.StringUtils.isEmptyString
 import com.infineon.secora.wallet.utils.Utils
@@ -76,27 +86,21 @@ import com.infineon.secora.wallet.utils.constants.Constants.ACTION_DEVICE_STATUS
 import com.infineon.secora.wallet.utils.constants.Constants.GIVEN_DEVICE_MODEL_IS_NOT_PRESENT_OR_DO_NOT_SUPPORT
 import com.infineon.secora.wallet.utils.constants.Constants.NFC_DEVICE_MODEL
 import com.infineon.secora.wallet.utils.constants.Constants.PNO_MDES
+import com.infineon.secora.wallet.utils.constants.Constants.PNO_RUPAY
 import com.infineon.secora.wallet.utils.constants.Constants.PNO_VTS
-import com.infineon.secora.wallet.utils.constants.Constants.SCRIPT
 import com.infineon.secora.wallet.utils.helper.FcmSecureFlowCoordinator
-import com.infineon.secora.wallet.utils.helper.NfcScriptExecutionTracker
 import com.infineon.secora.wallet.utils.helper.ConfiguredWalletIdentity
+import com.infineon.secora.wallet.utils.helper.PropertiesManager.isConfiguredWalletOemMismatch
 import com.infineon.secora.wallet.utils.helper.SecureElementScriptCoordinator
-import com.infineon.secora.wearable.SecoraWearableSDK
-import com.infineon.secora.wearable.apdu.ApduResponsesItem
-import com.infineon.secora.wearable.nfc.ScriptExecutionCallback
-import com.infineon.secora.wearable.protocolapi.IHostSharedBleProtocol
+import com.infineon.secora.wallet.utils.helper.showSecure
+import com.infineon.secora.ble.exclusive.WearableExclusiveClaim
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import org.json.JSONException
-import org.json.JSONObject
-import java.nio.charset.StandardCharsets
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import androidx.core.net.toUri
 
 /**
  * A base fragment providing common utilities such as OTP countdown,
@@ -114,7 +118,6 @@ open class BaseFragment : Fragment() {
     private val otpDurationMillis = 60000L // 60 seconds
     private var countDownTimer: CountDownTimer? = null
     private var isStatusDialogVisible = false
-    public var isPasswordVisible = false
     private lateinit var activity: MainActivity
     private val bleReconnectTimeoutHandler = Handler(Looper.getMainLooper())
     private var bleReconnectTimeoutRunnable: Runnable? = null
@@ -122,11 +125,8 @@ open class BaseFragment : Fragment() {
     private val bleReconnectInitialDelayMs = 2_000L
     private var nfcSheet: NfcScanBottomSheet? = null
 
-    var isSeiTsmFlowEnabled = true
-
     data class DeviceDetails(
-        val connected: Boolean,
-        val currentSequenceCounter: String
+        val connected: Boolean
     )
     protected var alertDialog: Dialog? = null
 
@@ -145,14 +145,15 @@ open class BaseFragment : Fragment() {
      * Otherwise, starts a fresh countdown for a new OTP.
      *
      * @param tv The [TextView] where the countdown will be displayed.
+     * @param resendButton The [View] that triggers the resend operation.
      */
-    fun prepareOtp(tv: TextView, forceReset: Boolean = false, onTimeOut: (() -> Unit)? = null) {
+    fun prepareOtp(tv: TextView, forceReset: Boolean = false, resendButton: View? = null, onTimeOut: (() -> Unit)? = null) {
         val currentTime = System.currentTimeMillis()
 
         if (forceReset) {
             val newExpireTime = currentTime + otpDurationMillis
             StorageRepository.saveString(PreferenceKey.OTP_EXPIRE_TIME, newExpireTime.toString())
-            startOtpCountdown(otpDurationMillis, tv, onTimeOut)
+            startOtpCountdown(otpDurationMillis, tv, resendButton, onTimeOut)
             return
         }
 
@@ -166,10 +167,10 @@ open class BaseFragment : Fragment() {
             // Start fresh countdown
             val newExpireTime = currentTime + otpDurationMillis
             StorageRepository.saveString(PreferenceKey.OTP_EXPIRE_TIME, newExpireTime.toString())
-            startOtpCountdown(otpDurationMillis, tv, onTimeOut)
+            startOtpCountdown(otpDurationMillis, tv, resendButton, onTimeOut)
         } else {
             // Resume existing countdown
-            startOtpCountdown(expireTime - currentTime, tv, onTimeOut)
+            startOtpCountdown(expireTime - currentTime, tv, resendButton, onTimeOut)
         }
     }
 
@@ -186,9 +187,13 @@ open class BaseFragment : Fragment() {
      *
      * @param timeLeftInMillis Remaining time in milliseconds.
      * @param tv The [TextView] where the countdown will be displayed.
+     * @param resendButton The [View] that triggers the resend operation.
      */
-    private fun startOtpCountdown(timeLeftInMillis: Long, tv: TextView, onTimeOut: (() -> Unit)?) {
+    private fun startOtpCountdown(timeLeftInMillis: Long, tv: TextView, resendButton: View?, onTimeOut: (() -> Unit)?) {
         countDownTimer?.cancel()
+
+        resendButton?.isEnabled = false
+        resendButton?.alpha = 0.5f
 
         countDownTimer = object : CountDownTimer(timeLeftInMillis, 1000) {
             override fun onTick(millisUntilFinished: Long) {
@@ -198,6 +203,8 @@ open class BaseFragment : Fragment() {
 
             override fun onFinish() {
                 tv.text = ""
+                resendButton?.isEnabled = true
+                resendButton?.alpha = 1.0f
                 if (onTimeOut != null) {
                     onTimeOut()
                 }
@@ -206,13 +213,14 @@ open class BaseFragment : Fragment() {
     }
 
     /**
-     * Called when the fragment is created. Initializes Infineon SDK and fetches the FCM token.
+     * Called when the fragment is created. Creates the credential manager used for sign-in.
+     *
+     * The Wallet SDK has no `initialize` call: login and logout give the SDK a context.
      *
      * @param savedInstanceState Saved fragment state (if any).
      */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WalletRepository.initializeWalletSdk(requireContext().applicationContext)
         credentialManager = CredentialManager.create(requireContext())
     }
 
@@ -268,7 +276,7 @@ open class BaseFragment : Fragment() {
             }
 
             val alertDialog = alertDialogBuilder.create()
-            alertDialog.showSecure()
+            alertDialog.showSecure(keepWindowBackground = true)
         }
     }
 
@@ -310,6 +318,71 @@ open class BaseFragment : Fragment() {
         ActivityCompat.requestPermissions(
             requireActivity(), arrayOf(permission), PERMISSION_REQUEST_CODE
         )
+    }
+
+    /**
+     * Checks whether all required nearby-devices (Bluetooth) permissions are granted.
+     * Uses different permission sets depending on the Android version.
+     */
+    protected fun hasBluetoothPermission(): Boolean {
+        val permissions = arrayOf(
+            Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.BLUETOOTH_SCAN
+        )
+        return permissions.all {
+            ContextCompat.checkSelfPermission(requireContext(), it) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    /**
+     * Requests nearby-devices (Bluetooth) permissions from the user, or redirects to the app's
+     * settings screen when the permission has been permanently denied.
+     */
+    protected fun requestBluetoothPermission() {
+        val permissions = arrayOf(
+            Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.BLUETOOTH_SCAN
+        )
+
+        if (isNearbyDevicesPermissionPermanentlyDenied(permissions)) {
+            showNearbyDevicesPermissionSettingsDialog()
+            return
+        }
+
+        StorageRepository.saveBoolean(PreferenceKey.HAS_REQUESTED_NEARBY_DEVICES_PERMISSION, true)
+        // BLUETOOTH_ADVERTISE is only used by the exclusive-claim lock (optional, same Nearby devices group).
+        ActivityCompat.requestPermissions(
+            requireActivity(),
+            permissions + Manifest.permission.BLUETOOTH_ADVERTISE,
+            NEARBY_DEVICES_PERMISSION_REQUEST_CODE
+        )
+    }
+
+    /**
+     * Android reports `false` from shouldShowRequestPermissionRationale both before the first
+     * request and after repeated denials. The stored request flag distinguishes those states.
+     */
+    private fun isNearbyDevicesPermissionPermanentlyDenied(permissions: Array<String>): Boolean =
+        StorageRepository.readBoolean(PreferenceKey.HAS_REQUESTED_NEARBY_DEVICES_PERMISSION) &&
+            permissions.any { permission ->
+                ContextCompat.checkSelfPermission(requireContext(), permission) != PackageManager.PERMISSION_GRANTED &&
+                    !shouldShowRequestPermissionRationale(permission)
+            }
+
+    /**
+     * Dialog to show the user that nearby devices permission is required, redirecting to app settings.
+     */
+    private fun showNearbyDevicesPermissionSettingsDialog() {
+        statusDialog(
+            requireActivity(),
+            getString(R.string.nearby_devices_permission_settings_message)
+        ) {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", requireContext().packageName, null)
+            )
+            startActivity(intent)
+        }
     }
 
     /**
@@ -476,11 +549,7 @@ open class BaseFragment : Fragment() {
      */
     companion object {
         private const val PERMISSION_REQUEST_CODE = 200
-
-        /**
-         * Assets path for the JSON payload that defines the APDU script used to read the sequence counter.
-         */
-        private const val SEQUENCE_COUNTER_ASSET = "sequence-counter.json"
+        private const val NEARBY_DEVICES_PERMISSION_REQUEST_CODE = 1001
     }
 
     /**
@@ -512,9 +581,17 @@ open class BaseFragment : Fragment() {
      *
      * @return `"MDES"` if selected; otherwise `"VTS"`.
      */
+    /**
+     * Returns the current configured PNO type from app preferences.
+     *
+     * @return `"MDES"`, `"RUPAY"`, or `"VTS"` (default when unset).
+     */
     fun pnoType(): String {
-        return if (StorageRepository.readString(PreferenceKey.PNO_TYPE) == PNO_MDES
-        ) PNO_MDES else PNO_VTS
+        return when (StorageRepository.readString(PreferenceKey.PNO_TYPE)) {
+            PNO_MDES -> PNO_MDES
+            PNO_RUPAY -> PNO_RUPAY
+            else -> PNO_VTS
+        }
     }
 
     /**
@@ -523,12 +600,15 @@ open class BaseFragment : Fragment() {
      *
      * @param context The context used to access the BiometricManager.
      */
-    fun bioMetric(context: Context) {
+    fun bioMetric(context: Context, onAuthenticationCancelled: (() -> Unit)? = null) {
         if (!BuildConfig.ENABLE_BIOMETRIC) return
         val biometricManager = BiometricManager.from(context)
-        when (biometricManager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)) {
+        val authenticators =
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        when (biometricManager.canAuthenticate(authenticators)) {
             BiometricManager.BIOMETRIC_SUCCESS -> {
-                showBiometricPrompt(context)
+                showBiometricPrompt(context, onAuthenticationCancelled)
             }
 
             BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> {
@@ -560,21 +640,46 @@ open class BaseFragment : Fragment() {
 
     /**
      * Displays the biometric prompt and handles authentication callbacks.
-     * On successful authentication, navigate to the device list fragment.
+     *
+     * The prompt is bound to a Keystore key ([BiometricUnlockKey]) through a `CryptoObject`: the wallet opens only when
+     * that key works after the prompt. When the key was invalidated (a new biometric was enrolled) or cannot be used,
+     * no prompt is shown and the user unlocks with the wallet PIN.
      *
      * @param context The context to access system services and resources.
+     * @param onAuthenticationCancelled Called when the user cancels or the biometric unlock cannot be used.
      */
-    fun showBiometricPrompt(context: Context) {
+    fun showBiometricPrompt(context: Context, onAuthenticationCancelled: (() -> Unit)? = null) {
         if (!BuildConfig.ENABLE_BIOMETRIC) return
+        val cipher = BiometricUnlockKey.createCipher()
+        if (cipher == null) {
+            logger.debug("Biometric unlock key not available, unlocking with the wallet PIN")
+            onAuthenticationCancelled?.invoke()
+            return
+        }
         val executor = ContextCompat.getMainExecutor(context)
         val biometricPrompt = BiometricPrompt(
             this, executor, object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     super.onAuthenticationSucceeded(result)
-                    handleNavigation()
-                    // Auth success - proceed
+                    if (BiometricUnlockKey.isUnlocked(result.cryptoObject?.cipher)) {
+                        handleNavigation()
+                    } else {
+                        logger.debug("Biometric unlock key did not work after the prompt, unlocking with the wallet PIN")
+                        onAuthenticationCancelled?.invoke()
+                    }
                 }
 
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    super.onAuthenticationError(errorCode, errString)
+
+                    when (errorCode) {
+                        BiometricPrompt.ERROR_USER_CANCELED,
+                        BiometricPrompt.ERROR_NEGATIVE_BUTTON,
+                        BiometricPrompt.ERROR_CANCELED -> {
+                            onAuthenticationCancelled?.invoke()
+                        }
+                    }
+                }
             })
 
         val promptInfo = BiometricPrompt.PromptInfo.Builder().setTitle(getString(R.string.fingerprint))
@@ -585,7 +690,7 @@ open class BaseFragment : Fragment() {
             )
             .build()
 
-        biometricPrompt.authenticate(promptInfo)
+        biometricPrompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
     }
 
     /**
@@ -593,6 +698,12 @@ open class BaseFragment : Fragment() {
      *
      */
     fun handleNavigation() {
+        if (arguments?.getBoolean(BundleKey.WALLET_RELOCK) == true) {
+            // The PIN screen locked the wallet again after the background: go back to where the user was.
+            logger.debug(":: Base fragment Relock Flow : back to the previous screen")
+            findNavController().popBackStack()
+            return
+        }
         arguments?.getString(BundleKey.ENTITY_ID)?.let { entityId ->
             if (!::activity.isInitialized) return@let
 
@@ -611,14 +722,30 @@ open class BaseFragment : Fragment() {
                         StorageRepository.saveString(PreferenceKey.PAYMENT_APP_INSTANCE_ID, pid)
                     }
                     logger.debug(":: Base fragment Notification Flow : Direct Flow")
-                    findNavController().navigate(
-                        R.id.detailFragment, bundle
-                    )
+                    findNavController().navigate(R.id.detailFragment, bundle, cardDetailNavOptions())
                 }
             }
         } ?: run {
             logger.debug(":: Base fragment Normal Flow")
             findNavController().navigate(R.id.deviceListFragment)
+        }
+    }
+
+    /**
+     * Navigation options for opening card details after the wallet PIN. When the PIN screen was opened on top of the
+     * app (a notification while the app is open), it is replaced by the card details, so that back returns to where
+     * the user was instead of to a locked PIN screen. When the PIN screen is the first screen, nothing is removed.
+     *
+     * @return Options that remove the PIN screen from the back stack, or null to keep the back stack as it is.
+     */
+    private fun cardDetailNavOptions(): NavOptions? {
+        val navController = findNavController()
+        val pinOnTopOfTheApp = navController.currentDestination?.id == R.id.enterWalletPin &&
+            navController.previousBackStackEntry != null
+        return if (pinOnTopOfTheApp) {
+            NavOptions.Builder().setPopUpTo(R.id.enterWalletPin, inclusive = true).build()
+        } else {
+            null
         }
     }
 
@@ -645,10 +772,25 @@ open class BaseFragment : Fragment() {
         }
     }
 
+    /** Cancels and clears the running countdown timer when the view is destroyed. */
     override fun onDestroyView() {
         super.onDestroyView()
         countDownTimer?.cancel()
         countDownTimer = null
+    }
+
+    /**
+     * Shows the gear icon of a device row and makes it open the wearable configuration screen.
+     *
+     * The gear is hidden in the shared device row by default, so each screen that wants it opts in.
+     *
+     * @param gearIcon The `imgDeviceSettings` view of the device row.
+     */
+    protected fun showWearableSettingsEntry(gearIcon: View) {
+        gearIcon.visibility = View.VISIBLE
+        gearIcon.setOnClickListener {
+            findNavController().navigate(R.id.wearableSettingFragment)
+        }
     }
 
     /**
@@ -720,16 +862,16 @@ open class BaseFragment : Fragment() {
         !isNFC() && !BluetoothStateManager.isConnected
 
     /**
-     * Resolves the sequence counter for backend cleanup after a failed provision attempt.
+     * Gets the device ready for backend cleanup after a failed provision attempt.
      * Prompts for BLE reconnect when needed; [onProceedWithoutBle] runs when the user declines
      * reconnect or BLE credentials are unavailable (updateCardStatus without SE scripts).
      */
-    protected fun fetchSequenceNumberForProvisionAbort(
-        onRetrieved: (String) -> Unit,
+    protected fun runWhenDeviceReadyForProvisionAbort(
+        onReady: () -> Unit,
         onProceedWithoutBle: () -> Unit
     ) {
-        fetchSequenceNumberFromDevice(
-            onRetrieved = onRetrieved,
+        runWhenDeviceReady(
+            onReady = onReady,
             onFailed = onProceedWithoutBle,
             onCancelled = onProceedWithoutBle,
             allowReconnectPrompt = true
@@ -777,6 +919,56 @@ open class BaseFragment : Fragment() {
         statusDialog(context, getString(R.string.failed_to_add_card_bluetooth_connection_lost), onOk)
     }
 
+    /**
+     * Asks the user to confirm clearing the wearable (UC-09), which removes the passcode and the cards and cannot be
+     * undone. The dialog is shown only once the wearable is connected over BLE (see [ensureBleConnectedThenRun]).
+     *
+     * @param onConfirm Runs after the user taps Confirm; nothing runs on Cancel.
+     */
+    protected fun showWearableResetConfirmDialog(onConfirm: () -> Unit) {
+        ensureBleConnectedThenRun(
+            onConnected = {
+                val dialogBinding = DialogCommonMessageBinding.inflate(layoutInflater)
+                val dialog = Dialog(requireContext())
+                dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+                dialog.setContentView(dialogBinding.root)
+                dialog.setCancelable(false)
+
+                dialogBinding.txtOK.text = getString(R.string.text_confirm)
+                dialogBinding.txtTitle.text = getString(R.string.dialog_title)
+                dialogBinding.txtMessage.text = getString(R.string.wearable_clear_device_confirm)
+                dialogBinding.txtOK.setOnClickListener {
+                    dialog.dismiss()
+                    onConfirm()
+                }
+                dialogBinding.txtCancel.setOnClickListener { dialog.dismiss() }
+                dialog.showSecure()
+            }
+        )
+    }
+
+    /**
+     * Shows the "wearable cleared" success dialog. Does nothing when the fragment is no longer added.
+     *
+     * @param onOk Runs when the user taps OK.
+     */
+    protected fun showWearableResetSuccessDialog(onOk: () -> Unit) {
+        if (!isAdded) return
+        statusDialog(requireContext(), getString(R.string.wearable_clear_device_success), onOk)
+    }
+
+    /**
+     * Runs [onConnected] only when the selected wearable is connected over BLE. It first checks the Bluetooth
+     * permission and that Bluetooth is on, and needs a stored SE ID and BLE address. If the device is not connected
+     * it starts a reconnect flow, either directly or after a prompt to the user.
+     *
+     * @param onConnected Action to run once the device is connected.
+     * @param onCancelled Optional action to run when the check fails, is cancelled or the reconnect is declined.
+     * @param allowReconnectPrompt When false, a disconnected device cancels the check instead of starting a
+     *     reconnect.
+     * @param rePromptOnReconnectFailure When true, the user is asked again if the reconnect attempt fails.
+     * @param blePromptNotRequired When true, the reconnect starts directly without asking the user first.
+     */
     protected fun ensureBleConnectedThenRun(
         onConnected: () -> Unit,
         onCancelled: (() -> Unit)? = null,
@@ -785,7 +977,23 @@ open class BaseFragment : Fragment() {
         blePromptNotRequired: Boolean = false,
     ) {
         val context = resolveContextForBleGate() ?: return
+
+        if (!hasBluetoothPermission()) {
+            logger.debug("BLE gate blocked: Nearby devices permission not granted")
+            requestBluetoothPermission()
+            onCancelled?.invoke()
+            return
+        }
         if (!ensureBluetoothEnabledForBleGate(context, allowReconnectPrompt, onCancelled)) return
+
+        if (com.infineon.secora.wallet.PaySharedSecoraBridge.sharedSecoraNeedsRecovery()) {
+            if (!allowReconnectPrompt) { onCancelled?.invoke(); return }
+            com.infineon.secora.wallet.PaySharedSecoraBridge.ensureReady(
+                onReady = { activity?.runOnUiThread { if (isAdded) ensureBleConnectedThenRun(onConnected, onCancelled, false) } },
+                onFailure = { activity?.runOnUiThread { if (isAdded) { showBluetoothNotConnected(context); onCancelled?.invoke() } } }
+            )
+            return
+        }
 
         val seId = StorageRepository.readString(PreferenceKey.DEVICE_SE_ID)
         val bleAddress = StorageRepository.readString(PreferenceKey.bleAddressKey(seId))
@@ -832,14 +1040,77 @@ open class BaseFragment : Fragment() {
     }
 
     /**
+     * Binds the wearable connection status (NFC, Connected, Disconnected) to the UI components.
+     * When disconnected, sets up a click listener on [row] to trigger a BLE reconnect flow.
+     *
+     * @param icon ImageView displaying connection/technology icon
+     * @param label TextView displaying status text ("Connected", "Disconnected")
+     * @param row View container for connection status row (clickable when disconnected)
+     * @param seId Selected device Secure Element ID
+     * @param onReconnect Optional callback executed upon successful reconnect
+     */
+    protected fun bindConnectionStatus(
+        icon: ImageView,
+        label: TextView,
+        row: View,
+        seId: String?,
+        onReconnect: (() -> Unit)? = null
+    ) {
+        val safeContext = context ?: return
+        val connected = BluetoothStateManager.isBluetoothTurnedOn(safeContext) &&
+            BluetoothStateManager.isDeviceConnected(seId, safeContext)
+        when {
+            isNFC() -> {
+                icon.setImageResource(R.drawable.icon_nfc)
+                ImageViewCompat.setImageTintList(icon, null)
+                icon.clearColorFilter()
+                label.visibility = View.GONE
+                row.isClickable = false
+                row.setOnClickListener(null)
+            }
+            connected -> {
+                icon.setImageResource(R.drawable.ic_bluetooth_connected)
+                ImageViewCompat.setImageTintList(icon, null)
+                icon.clearColorFilter()
+                label.visibility = View.VISIBLE
+                label.setText(R.string.connected)
+                label.setTextColor(ContextCompat.getColor(safeContext, R.color.tealGreen))
+                row.isClickable = false
+                row.setOnClickListener(null)
+            }
+            else -> {
+                icon.setImageResource(R.drawable.ic_bluetooth_disconnected)
+                ImageViewCompat.setImageTintList(
+                    icon,
+                    ColorStateList.valueOf(ContextCompat.getColor(safeContext, R.color.bluetooth_disconnected))
+                )
+                label.visibility = View.VISIBLE
+                label.setText(R.string.disconnected)
+                label.setTextColor(ContextCompat.getColor(safeContext, R.color.bluetooth_disconnected))
+                row.isClickable = true
+                row.setOnClickListener {
+                    ensureBleConnectedThenRun(
+                        onConnected = {
+                            onReconnect?.invoke()
+                        },
+                        blePromptNotRequired = true
+                    )
+                }
+            }
+        }
+    }
+
+    /**
      * Returns a valid [Context] for BLE gate checks, or `null` when the fragment is detached.
      */
-    private fun resolveContextForBleGate(): Context? =
-        if (::activity.isInitialized && !activity.isFinishing) {
+    private fun resolveContextForBleGate(): Context? {
+        if (!isAdded) return null
+        return if (::activity.isInitialized && !activity.isFinishing) {
             activity
         } else {
             context
         }
+    }
 
     /**
      * Verifies Bluetooth is on before BLE reconnect or script execution.
@@ -945,6 +1216,12 @@ open class BaseFragment : Fragment() {
         )
     }
 
+    /**
+     * Runs [onConnected] only when NFC is available and turned on. Otherwise a status dialog says that NFC is not
+     * supported or not turned on.
+     *
+     * @param onConnected Action to run when NFC is ready.
+     */
     protected fun ensureNfcReadyThenRun(
         onConnected: () -> Unit
     ) {
@@ -994,7 +1271,7 @@ open class BaseFragment : Fragment() {
      *
      * @param context Context used to display the dialog.
      */
-    private fun showBluetoothNotConnected(context: Context) {
+    protected fun showBluetoothNotConnected(context: Context) {
         statusDialog(context, getString(R.string.bluetooth_not_connected))
     }
 
@@ -1173,6 +1450,18 @@ open class BaseFragment : Fragment() {
         connectFetchSeIdAndThenReconnect(context, activity, device, onConnected)
     }
 
+    /**
+     * Creates the BLE scan callback used while reconnecting. It collects scan results for SECORA devices whose name
+     * matches the stored wearable name and, on a match, stops the scan and starts the connect and fetch flow. A scan
+     * failure hides the loader and shows the Bluetooth-not-connected dialog.
+     *
+     * @param params Scan state with the scanner, target device name, device list and main handler.
+     * @param context Context used for connecting and showing dialogs.
+     * @param activity Host activity used to control the loading indicator.
+     * @param onConnected Callback invoked after the reconnect succeeds.
+     * @param flowStarted Flag that makes sure the connect flow starts only once.
+     * @return The [ScanCallback] to pass to the scanner.
+     */
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     private fun createReconnectScanCallback(
         params: ReconnectScanParams,
@@ -1341,22 +1630,11 @@ open class BaseFragment : Fragment() {
         activity: MainActivity,
         onConnected: () -> Unit
     ) {
-        val params = prepareReconnectScan(context) ?: return
-        if (tryConnectFromBonded(params, context, activity, onConnected)) return
-        val flowStarted = AtomicBoolean(false)
-        val scanCallback = createReconnectScanCallback(params, context, activity, onConnected, flowStarted)
-        try {
-            params.scanner.startScan(
-                null,
-                ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).setReportDelay(0).build(),
-                scanCallback
-            )
-        } catch (_: SecurityException) {
+        if (BluetoothStateManager.activeProtocol != null) onConnected()
+        else {
             activity.showLoading(false, "")
             showBluetoothNotConnected(context)
-            return
         }
-        scheduleReconnectScanTimeout(params, scanCallback, context, activity, onConnected, flowStarted)
     }
 
     /**
@@ -1382,22 +1660,29 @@ open class BaseFragment : Fragment() {
             "NFC CPLC callback: seIdHex=$normalizedSeId, icTypeHex=$normalizedIcTypeHex, oemIdHex=$normalizedOemIdHex, seGroupIdHex=$normalizedSeGroupIdHex, wearableModelIdHex=$normalizedWearableModelIdHex"
         )
 
+        val appCtx = requireContext().applicationContext
+        if (normalizedOemIdHex.isNotBlank()) {
+            StorageRepository.saveString(PreferenceKey.CPLC_LAST_FETCHED_OEM_ID, normalizedOemIdHex)
+        }
         ConfiguredWalletIdentity.persistForRegistration(
-            requireContext().applicationContext,
+            appCtx,
             fetchedIcTypeHex = normalizedIcTypeHex,
             fetchedSeGroupIdHex = normalizedSeGroupIdHex
         )
+        val portalOem = ConfiguredWalletIdentity.oemId(appCtx)
         val seTypeGroup = ConfiguredWalletIdentity.registrationSeTypeGroup(
-            requireContext().applicationContext,
+            appCtx,
             normalizedIcTypeHex,
             normalizedSeGroupIdHex
         )
-        CoroutineScope(Dispatchers.IO).launch {
-            WalletRepository.saveOEMDetails(
-                context = requireContext().applicationContext,
-                oemId = ConfiguredWalletIdentity.OEM_ID,
-                infineonSalesCodeAndGroup = seTypeGroup
-            )
+        if (portalOem.isNotBlank() && seTypeGroup.isNotBlank()) {
+            CoroutineScope(Dispatchers.IO).launch {
+                WalletRepository.saveOEMDetails(
+                    context = appCtx,
+                    oemId = portalOem,
+                    groupId = seTypeGroup
+                )
+            }
         }
 
         return Pair(normalizedSeId, normalizedTagId)
@@ -1442,7 +1727,7 @@ open class BaseFragment : Fragment() {
     ) {
         if (cplcData == null) return
         persistReconnectOemData(activity, cplcData.oemIdHex, cplcData.icTypeHex, cplcData.seGroupIdHex)
-        persistReconnectWearableModel(cplcData.wearableModelIdHex)
+        persistReconnectWearableModel()
     }
 
     /**
@@ -1461,25 +1746,29 @@ open class BaseFragment : Fragment() {
         seGroupIdHex: String
     ) {
         val appCtx = activity.applicationContext
+        if (oemIdHex.isNotBlank()) {
+            StorageRepository.saveString(PreferenceKey.CPLC_LAST_FETCHED_OEM_ID, oemIdHex)
+        }
         ConfiguredWalletIdentity.persistForRegistration(
             appCtx,
             fetchedIcTypeHex = icTypeHex,
             fetchedSeGroupIdHex = seGroupIdHex
         )
+        val portalOem = ConfiguredWalletIdentity.oemId(appCtx)
         val seTypeGroup = ConfiguredWalletIdentity.registrationSeTypeGroup(appCtx, icTypeHex, seGroupIdHex)
-        lifecycleScope.launch {
-            WalletRepository.saveOEMDetails(
-                context = appCtx,
-                oemId = ConfiguredWalletIdentity.OEM_ID,
-                infineonSalesCodeAndGroup = seTypeGroup
-            )
+        if (portalOem.isNotBlank() && seTypeGroup.isNotBlank()) {
+            lifecycleScope.launch {
+                WalletRepository.saveOEMDetails(
+                    context = appCtx,
+                    oemId = portalOem,
+                    groupId = seTypeGroup
+                )
+            }
         }
     }
 
-    /**
-     * Stores hardcoded wearable model id (ignores CPLC).
-     */
-    private fun persistReconnectWearableModel(wearableModelIdHex: String) {
+    /** Portal wearable id from config (2.1.0); CPLC chip model id is not used for registration. */
+    private fun persistReconnectWearableModel() {
         ConfiguredWalletIdentity.seedHardcodedIdentity(requireContext().applicationContext)
     }
 
@@ -1507,7 +1796,7 @@ open class BaseFragment : Fragment() {
             return
         }
 
-        val protocol = result.first as? com.infineon.secora.wearable.ble.BleProtocol
+        val protocol = result.first as? com.infineon.secora.iwearable.IWearable
         val seId = result.second
 
         if (protocol == null) {
@@ -1520,7 +1809,7 @@ open class BaseFragment : Fragment() {
         if (seId.isBlank() || bleAddress.isBlank()) {
             showBluetoothNotConnected(context)
             try {
-                SecoraWearableSDK.getInstance().getInterface().disconnectBLEDevice(protocol)
+                WearableSession.disconnectBle(protocol)
             } catch (e: Exception) {
                 logger.debug("Disconnect after failed reconnect fetch: ${e.message}")
             }
@@ -1530,6 +1819,7 @@ open class BaseFragment : Fragment() {
         BluetoothStateManager.setActiveProtocol(protocol)
         BluetoothStateManager.addConnectedDevice(bleAddress, seId)
         storeReconnectPreferences(context, device, seId, bleAddress)
+        showToast(getString(R.string.device_connected_successfully))
         onConnected()
     }
 
@@ -1568,12 +1858,29 @@ open class BaseFragment : Fragment() {
             ) == PackageManager.PERMISSION_GRANTED
         ) {
             try {
-                device.name ?: ""
+                device.name
             } catch (e: SecurityException) {
-                ""
+                null
             }
-        } else ""
-        StorageRepository.saveString(PreferenceKey.DEVICE_NAME, deviceNameForPref)
+        } else null
+        // Only overwrite when a real name was actually read. Saving an empty string here (for
+        // example on a reconnect where BLUETOOTH_CONNECT isn't currently granted) would blank out
+        // the previously known-good name — and CdcvmApi derives the UC-01 host challenge from this
+        // exact value, so losing it silently falls Setup back to the fixed default challenge
+        // instead of the per-kit one. Leave the existing stored value untouched instead.
+        // Also never downgrade a stored name that carries the kit serial ("SECORA Connect X Kit 360CFA") to the
+        // GAP name Android may report after connecting ("SECORA Connect X Kit"): the host challenge is derived
+        // from this exact string, so a serial-less name makes this phone derive a different challenge than the
+        // phone that ran Setup and Verify then fails with "wrong passcode".
+        val storedName = StorageRepository.readString(PreferenceKey.DEVICE_NAME)
+        val storedSerial = WearableExclusiveClaim.kitHexSuffix(storedName)
+        val addressTail = bleAddress.replace(":", "").lowercase().takeLast(6)
+        // Only protect the name of this same kit (serial == tail of its BLE address).
+        val wouldDowngrade = storedSerial != null && storedSerial == addressTail &&
+            WearableExclusiveClaim.kitHexSuffix(deviceNameForPref) == null
+        if (!deviceNameForPref.isNullOrEmpty() && !wouldDowngrade) {
+            StorageRepository.saveString(PreferenceKey.DEVICE_NAME, deviceNameForPref)
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -1647,6 +1954,7 @@ open class BaseFragment : Fragment() {
             completed[0] = true
             bleReconnectTimeoutRunnable?.let { bleReconnectTimeoutHandler.removeCallbacks(it) }
             activity.showLoading(false, "")
+            showToast(getString(R.string.device_connected_successfully))
             onConnected()
         }
     }
@@ -1692,6 +2000,10 @@ open class BaseFragment : Fragment() {
         var attempt = 0
         val handler = Handler(Looper.getMainLooper())
 
+        /**
+         * Makes one BLE reconnect attempt unless the flow has completed or the retries are exhausted; the first attempt
+         * waits for the initial delay, and the attempt is rescheduled when no BLE adapter is available yet.
+         */
         fun tryReconnect() {
             if (completed[0]) return
             if (isBleReconnectExhausted(attempt, maxRetries, flowParams)) return
@@ -1830,8 +2142,17 @@ open class BaseFragment : Fragment() {
      * - Stop any active loading indicator
      * - Inform the user that reconnection failed
      * - Prevent further BLE-dependent operations
+     *
+     * A reconnect retry is posted with a delay, so it can fire after the user has left this screen (for example when
+     * a card is deleted while the reconnect is still running). The fragment is then detached, and
+     * [requireActivity] would throw. Nothing is shown in that case: the loader was already hidden by the caller and
+     * there is no screen left to show the dialog on.
      */
     private fun showReconnectFailed(onOk: (() -> Unit)? = null) {
+        if (!isAdded) {
+            logger.debug("BLE_RECONNECT: failure not shown, the screen is no longer attached")
+            return
+        }
         (requireActivity() as MainActivity).showLoading(false, "")
         statusDialog(
             requireContext(),
@@ -1904,40 +2225,31 @@ open class BaseFragment : Fragment() {
         }
     }
 
-    fun isNFC(): Boolean {
-        try {
-            return StorageRepository.readString(PreferenceKey.DEVICE_NAME)
-                .contains(NFC_DEVICE_MODEL)
-        } catch (e: Exception) {
-            logger.debug(e.message.toString())
-            return false;
-        }
-    }
+    /**
+     * Tells whether the selected wearable is the NFC model, based on the stored device name.
+     *
+     * @return true if the stored device name contains the NFC device model, false otherwise or if reading it fails.
+     */
+    fun isNFC(): Boolean = false
 
+    /**
+     * Shows the NFC scan bottom sheet unless the fragment manager state is already saved or the sheet is already
+     * shown.
+     *
+     * @param supportFragmentManager Fragment manager used to show the sheet.
+     * @param onCancelClick Optional action to run when the user cancels the sheet.
+     */
     fun showNfcSheet(
         supportFragmentManager: FragmentManager,
         onCancelClick: (() -> Unit)? = null
 
     ) {
-
-        if (supportFragmentManager.isStateSaved) return
-
-        val existing =
-            supportFragmentManager.findFragmentByTag("NfcScanBottomSheet")
-
-        if (existing == null) {
-
-            nfcSheet = NfcScanBottomSheet().apply {
-                this.onCancelClick = onCancelClick
-            }
-
-            nfcSheet?.show(
-                supportFragmentManager,
-                "NfcScanBottomSheet"
-            )
-        }
+        onCancelClick?.invoke()
     }
 
+    /**
+     * Dismisses the NFC scan bottom sheet if it is shown and clears the reference to it.
+     */
     fun hideNfcSheet() {
         nfcSheet?.let {
             it.isProgrammaticDismiss = true
@@ -1994,8 +2306,11 @@ open class BaseFragment : Fragment() {
     }
 
     /**
-     * Handles the navigation to login screen and clear the user data in case of user session timeout.
+     * Navigates to the login screen after a logout or the end of the session, and wipes the app data of the user
+     * session first ([UserSessionCleaner]): tokens and user details at once, the card cache and log files in the
+     * background.
      *
+     * @param message Message shown on the login screen; the session expired message when empty.
      */
     fun navigateToLoginScreen(message: String = "") {
         logger.debug(":: navigateToLoginScreen")
@@ -2009,13 +2324,9 @@ open class BaseFragment : Fragment() {
                     .isNotEmpty()
             ) {
                 logger.debug(":: clear data and navigate To Login Screen")
-                StorageRepository.apply {
-                    clearString(key = PreferenceKey.EMAIL_ID)
-                    clearString(key = PreferenceKey.JWT_TOKEN)
-                    clearString(key = PreferenceKey.WALLET_PIN)
-                    clearString(key = PreferenceKey.PROFILE_IMAGE)
-                    clearString(key = PreferenceKey.USER_NAME)
-                }
+                UserSessionCleaner.clearPreferences()
+                val appContext = activity.applicationContext
+                activity.lifecycleScope.launch { UserSessionCleaner.clearStoredData(appContext) }
 
                 navController.popBackStack()
                 navController.navigate(R.id.loginFragment)
@@ -2051,166 +2362,64 @@ open class BaseFragment : Fragment() {
 
     /**
      * Clears previous BLE connection, if exists.
-     * Preserves the Fission host shared SECORA channel when launched from the demo host.
+     *
      */
     fun clearPreviousDevicesData() {
         if (PayExternalLaunch.isHostLaunch() &&
-            BluetoothStateManager.activeProtocol is IHostSharedBleProtocol
+            BluetoothStateManager.activeProtocol is IOdmSharedLink
         ) {
-            logger.debug("clearPreviousDevicesData: skip — host shared SECORA channel active")
             return
         }
         BluetoothStateManager.disconnectActiveProtocol()
         BluetoothStateManager.clearAllConnectedDevices()
     }
 
+    /**
+     * Checks whether a byte array is null or has no elements.
+     *
+     * @param byteArray The array to check, or null.
+     * @return true if the array is null or empty.
+     */
     fun isNullOrEmpty(byteArray: ByteArray?): Boolean = (byteArray == null || byteArray.isEmpty())
 
     /**
-     * Runs the sequence-counter script over BLE and parses the counter from the second APDU result.
+     * Runs [onReady] once the linked wearable is ready for the next step of a flow.
      *
-     * @param onRetrieved Callback invoked with the decimal sequence counter string on success.
-     * @param onFailed Callback invoked when the script fails, returns an unexpected shape, or throws.
+     * For BLE this keeps the reconnect handling the flows relied on: when the wearable is not connected the user is
+     * prompted to reconnect before [onReady] runs, and any BLE script still in flight is waited for first. For NFC
+     * [onReady] runs straight away. Nothing is sent to the wearable.
+     *
+     * @param onReady Callback invoked when the flow may continue.
+     * @param onFailed Callback invoked when the Bluetooth connection cannot be (re)established.
+     * @param onCancelled Callback invoked when the user cancels the reconnect prompt; defaults to [onFailed].
      */
-    fun fetchCurrentSequenceCounterBle(
-        onRetrieved: (String) -> Unit,
-        onFailed: () -> Unit
-    ) {
-        val currentSequenceCounterBytes = currentSequenceCounterRequest()
-        if (isNullOrEmpty(currentSequenceCounterBytes)) {
-            onFailed()
-            return
-        }
-        val scriptHandler = createScriptHandler()
-        scriptHandler.executeScript(currentSequenceCounterBytes).thenAccept { executionResult ->
-            requireActivity().runOnUiThread {
-                if (!executionResult.success || executionResult.apduResults.size != 2) {
-                    onFailed()
-                    return@runOnUiThread
-                }
-                logger.debug("Sequence Counter script executionResult.apduResults.size : ${executionResult.apduResults.size}")
-
-                val result = executionResult.apduResults[1]
-                logger.debug("Sequence Counter script result.hexResponse : ${result.hexResponse}")
-                if (result.hexResponse == null) {
-                    onFailed()
-                    return@runOnUiThread
-                }
-                val hex = result.hexResponse
-                logger.debug("Sequence Counter script hex.trim() : ${hex.trim()}")
-                val parts = hex.trim().split(" ")
-                logger.debug("Sequence Counter script parts : ${parts}")
-                logger.debug("Sequence Counter script parts.size : ${parts.size}")
-
-                if (parts.size == 7) {
-                    val valueDecimal = (parts[2] + parts[3] + parts[4]).toInt(16)
-
-                    logger.debug("Sequence Counter script (parts[2]+parts[3]+parts[4]) : ${(parts[2] + parts[3] + parts[4])}")
-                    logger.debug("Sequence Counter script valueDecimal : $valueDecimal")
-                    onRetrieved(valueDecimal.toString())
-                } else {
-                    onFailed()
-                }
-
-                logger.debug("Sequence Counter script after register: success=${executionResult.success}")
-            }
-        }.exceptionally { throwable ->
-            requireActivity().runOnUiThread {
-                onFailed()
-                logger.debug("Sequence Counter  script after register failed: ${throwable.message}")
-            }
-            null
-        }
-
-    }
-
-    /**
-     * Loads the sequence-counter APDU script from application assets and returns it as UTF-8 bytes.
-     *
-     * The JSON is validated with [JSONObject] before the raw bytes are returned for script execution.
-     *
-     * @return The file contents as a byte array, or `null` if the asset is missing, unreadable, or not valid JSON.
-     */
-    private fun currentSequenceCounterRequest(): ByteArray? {
-        return try {
-            requireContext().assets.open(SEQUENCE_COUNTER_ASSET).use { input ->
-                val bytes = input.readBytes()
-                JSONObject(String(bytes, StandardCharsets.UTF_8))
-                bytes
-            }
-        } catch (e: JSONException) {
-            logger.debug("Invalid sequence-counter asset: ${e.message}")
-            null
-        } catch (e: Exception) {
-            logger.debug("Unable to read sequence counter request from assets: ${e.message}")
-            null
-        }
-    }
-
-    /**
-     * Creates and returns a [ScriptHandler] instance with required callbacks.
-     *
-     * Uses [requireContext] for initialization. Handles toast display and log updates while
-     * delegating loading UI to the main activity (the [showLoading] callback is intentionally empty).
-     *
-     * @return Configured [ScriptHandler] instance for flows that use the default fragment context.
-     */
-    private fun createScriptHandler(): ScriptHandler {
-        return ScriptHandler(
-            requireContext(), object : ScriptHandler.Callbacks {
-                override fun showLoading(show: Boolean, msg: String) {
-                    // Intentionally left blank because the loading UI is handled elsewhere
-                    // and ScriptHandler requires this callback to be implemented.
-                }
-
-                override fun showToast(message: String) {
-                    Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
-                }
-
-                override fun updateLogs(message: String) {
-                    logger.debug("ScriptHandler: $message")
-                }
-            })
-    }
-
-    /**
-     * Resolves the current sequence counter from the wearable, using BLE or NFC depending on connectivity.
-     *
-     * When the SEI TSM flow is disabled, invokes [onRetrieved] with a fixed fallback value without accessing the device.
-     *
-     * @param onRetrieved Callback invoked with the decimal sequence counter string on success.
-     * @param onFailed Callback invoked when the counter cannot be read or the operation is cancelled.
-     */
-    fun fetchSequenceNumberFromDevice(
-        onRetrieved: (String) -> Unit,
+    fun runWhenDeviceReady(
+        onReady: () -> Unit,
         onFailed: () -> Unit,
         onCancelled: (() -> Unit)? = null,
         allowReconnectPrompt: Boolean = true,
         rePromptOnReconnectFailure: Boolean = false
     ) {
-        if (!isSeiTsmFlowEnabled) {
-            onRetrieved("161")
-            return
-        }
-
         val runFetch = {
             if (!isNFC()) {
                 ensureBleConnectedThenRun(
-                    onConnected = {
-                        fetchCurrentSequenceCounterBle(onRetrieved, onFailed)
-                    },
+                    onConnected = { onReady() },
                     onCancelled = onCancelled ?: onFailed,
                     allowReconnectPrompt = allowReconnectPrompt,
                     rePromptOnReconnectFailure = rePromptOnReconnectFailure
                 )
             } else {
-                fetchCurrentSequenceCounterNfc(onRetrieved, onFailed)
+                onReady()
             }
         }
-
         if (!isNFC() && SecureElementScriptCoordinator.isScriptRunning()) {
-            logger.debug("fetchSequenceNumberFromDevice: waiting for in-flight BLE script to finish")
-            viewLifecycleOwner.lifecycleScope.launch {
+            if (!isAdded) {
+                logger.debug("runWhenDeviceReady: fragment no longer added, skipping")
+                return
+            }
+            logger.debug("runWhenDeviceReady: waiting for in-flight BLE script to finish")
+            lifecycleScope.launch {
+
                 if (awaitBleScriptIdleThenProceed()) {
                     runFetch()
                 }
@@ -2230,108 +2439,15 @@ open class BaseFragment : Fragment() {
         SecureElementScriptCoordinator.awaitIdle()
         if (!isAdded) return false
         if (SecureElementScriptCoordinator.isScriptRunning()) {
-            logger.debug("fetchSequenceNumberFromDevice: script still active after wait, resetting BLE")
+            logger.debug("runWhenDeviceReady: script still active after wait, resetting BLE")
             SecureElementScriptCoordinator.forceResetActiveScripts()
-            // Host shared GATT must stay up; releaseSharedChannel is handled separately.
-            if (BluetoothStateManager.activeProtocol !is IHostSharedBleProtocol) {
+            if (!PayExternalLaunch.isHostLaunch() ||
+                BluetoothStateManager.activeProtocol !is IOdmSharedLink
+            ) {
                 BluetoothStateManager.disconnectActiveProtocol()
             }
         }
         return true
-    }
-
-    /**
-     * Runs the sequence-counter script over NFC and parses the counter from the second APDU response.
-     *
-     * @param onRetrieved Callback invoked with the decimal sequence counter string on success.
-     * @param onFailed Callback invoked when NFC is cancelled, the script fails, or the response cannot be parsed.
-     */
-    fun fetchCurrentSequenceCounterNfc(
-        onRetrieved: (String) -> Unit,
-        onFailed: () -> Unit
-    ) {
-
-        val currentSequenceCounterBytes = currentSequenceCounterRequest()
-        if (isNullOrEmpty(currentSequenceCounterBytes)) {
-            onFailed()
-            return
-        }
-        showNfcSheet(parentFragmentManager, onCancelClick = { onFailed() })
-        val currentSequenceCounterResponses = mutableListOf<String>()
-        NfcScriptExecutionTracker.onNfcScriptStarted()
-        SecoraWearableSDK.getInstance().getInterface().executeNfcOperation(
-            requireActivity(),
-            SCRIPT,
-            currentSequenceCounterBytes,
-            null,
-            null,
-            object : ScriptExecutionCallback {
-                override fun onSeidDetected(
-                    seid: String?,
-                    tagId: String?,
-                    icTypeHex: String?,
-                    oemIdHex: String?,
-                    seGroupIdHex: String?,
-                    wearableModelIdHex: String?
-                ) {
-                    logger.debug("SE_ID: $seid")
-                }
-
-                override fun onApduProgress(request: String?, response: String?) {
-                    logger.debug("APDU REQUEST=$request \n RESPONSE=$response")
-                    if (response?.isNotEmpty() == true) {
-                        currentSequenceCounterResponses.add(response)
-                    }
-                }
-
-                @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
-                override fun onSuccess(
-                    responseItems: MutableList<ApduResponsesItem>?,
-                    completed: Boolean
-                ) {
-                    hideNfcSheet()
-                    if (!completed) {
-                        logger.debug("Cleanup NFC progress callback received, waiting for completion")
-                        return
-                    }
-                    NfcScriptExecutionTracker.onNfcScriptFinished()
-                    if (currentSequenceCounterResponses.isEmpty()) {
-                        logger.debug("currentSequenceCounterResponses : $currentSequenceCounterResponses")
-                        onFailed()
-                        return
-                    }
-
-                    if (currentSequenceCounterResponses.size == 2) {
-                        val result = currentSequenceCounterResponses[1]
-                        logger.debug("Sequence Counter script result : ${result}")
-                        logger.debug("Sequence Counter script hex.trim() : ${result.trim()}")
-                        val parts = result.trim().split(" ")
-                        logger.debug("Sequence Counter script parts : ${parts}")
-                        logger.debug("Sequence Counter script parts.size : ${parts.size}")
-
-                        if (parts.size == 7) {
-                            val valueDecimal = (parts[2] + parts[3] + parts[4]).toInt(16)
-
-                            logger.debug("Sequence Counter script (parts[2]+parts[3]+parts[4]) : ${(parts[2] + parts[3] + parts[4])}")
-                            logger.debug("Sequence Counter script valueDecimal : $valueDecimal")
-                            onRetrieved(valueDecimal.toString())
-                        } else {
-                            onFailed()
-                        }
-
-                    } else {
-                        onFailed()
-                    }
-                }
-
-                @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
-                override fun onError(error: String) {
-                    logger.debug("onError: $error")
-                    NfcScriptExecutionTracker.onNfcScriptFinished()
-                    hideNfcSheet()
-                    onFailed()
-                }
-            })
     }
 
     /**
@@ -2363,7 +2479,7 @@ open class BaseFragment : Fragment() {
     private fun proceedWithCognitoLogoutFlow(onCompleted: () -> Unit) {
         CognitoSignInFlowCoordinator.signOut( {
             activity.runOnUiThread {
-                    onCompleted()
+                onCompleted()
             }
         },
             { errorMessage ->

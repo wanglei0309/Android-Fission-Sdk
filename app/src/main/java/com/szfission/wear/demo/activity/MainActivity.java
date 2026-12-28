@@ -1,5 +1,7 @@
 package com.szfission.wear.demo.activity;
 
+import com.infineon.secora.wallet.data.local.preference.PreferenceKey;
+import com.infineon.secora.wallet.data.local.StorageRepository;
 import static com.szfission.wear.demo.ModelConstant.*;
 
 import android.Manifest;
@@ -788,6 +790,7 @@ public class MainActivity extends BaseActivity implements OnStreamListener, View
         tv_jsi_test = findViewById(R.id.tv_jsi_test);
         tv_ai_test = findViewById(R.id.tv_ai_test);
         tv_pay_provision = findViewById(R.id.tv_pay_provision);
+        com.szfission.wear.demo.pay.ChipEnvironment.bind(findViewById(R.id.tv_pay_environment));
 
         tvLog.setOnClickListener(this);
         tvActionConnect.setOnClickListener(this);
@@ -2169,6 +2172,26 @@ public class MainActivity extends BaseActivity implements OnStreamListener, View
     /**
      * 主页已连好手表后，在共享 GATT 上注册 SECORA 通道，再进入英飞凌钱包开卡/发卡流程。
      */
+    /** MAC of the watch Fission BLE is actually connected to (not a stale LAST_MAC cache). */
+    private String resolveConnectedWearableMac() {
+        BluetoothDevice connected = FissionSdkBleManage.getInstance().getConnectedBleDevice();
+        if (connected != null && !TextUtils.isEmpty(connected.getAddress())) {
+            return connected.getAddress();
+        }
+        return SPUtils.getInstance().getString(SpKey.LAST_MAC);
+    }
+
+    private String resolveConnectedWearableName() {
+        BluetoothDevice connected = FissionSdkBleManage.getInstance().getConnectedBleDevice();
+        if (connected != null && !TextUtils.isEmpty(connected.getName())) {
+            return connected.getName();
+        }
+        return deviceName;
+    }
+
+    /**
+     * 主页已连好手表后，在共享 GATT 上注册 SECORA 通道，再进入英飞凌钱包开卡/发卡流程。
+     */
     private void launchPayProvision() {
         if (!PayLaunchHelper.preparePaymentLaunch(this, connectSuccessfully)) {
             return;
@@ -2177,10 +2200,12 @@ public class MainActivity extends BaseActivity implements OnStreamListener, View
         PayWalletHostBridge.prepareSharedSecoraChannel(this, new PayWalletHostBridge.PrepareCallback() {
             @Override
             public void onReady(com.fission.wear.sdk.v2.pay.FissionPaySession session) {
+                StorageRepository.INSTANCE.saveBoolean(PreferenceKey.HOST_LAUNCH_ACTIVE, true);
                 Intent intent = new Intent(MainActivity.this, SplashActivity.class);
-                intent.putExtra(BundleKey.DEVICE_BLE_ADDRESS, SPUtils.getInstance().getString(SpKey.LAST_MAC));
-                if (!TextUtils.isEmpty(deviceName)) {
-                    intent.putExtra(BundleKey.DEVICE_NAME, deviceName);
+                intent.putExtra(BundleKey.DEVICE_BLE_ADDRESS, resolveConnectedWearableMac());
+                String launchName = resolveConnectedWearableName();
+                if (!TextUtils.isEmpty(launchName)) {
+                    intent.putExtra(BundleKey.DEVICE_NAME, launchName);
                 }
                 intent.putExtra(PayExternalLaunch.EXTRA_PRECONNECTED, true);
                 intent.putExtra(PayExternalLaunch.EXTRA_FISSION_BLE_CONNECTED, true);

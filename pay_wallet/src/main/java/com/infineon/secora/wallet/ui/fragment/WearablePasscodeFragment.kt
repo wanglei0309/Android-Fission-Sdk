@@ -2,6 +2,11 @@
 //
 // SPDX-License-Identifier: MIT
 
+/**
+ * Description: WearablePasscodeFragment.kt is the screen for every step of the wearable payment passcode flows
+ * (setup, verify and change). It renders the same layout for all steps, reads the step from its arguments and either
+ * moves on to the next step or sends the command to the secure element through CdcvmApi.
+ **/
 package com.infineon.secora.wallet.ui.fragment
 
 import android.app.Dialog
@@ -10,11 +15,20 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import androidx.activity.OnBackPressedCallback
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
 import com.infineon.secora.wallet.R
+import com.infineon.secora.wallet.PayCardProtocol
 import com.infineon.secora.wallet.cdcvm.CdcvmApi
+import com.infineon.secora.wallet.watch.WatchPinBleSync
+import com.infineon.secora.wallet.watch.WatchPinSyncStore
 import com.infineon.secora.wallet.cdcvm.CdcvmOutcome
+import com.infineon.secora.wallet.cdcvm.CdcvmUnlockSession
+import com.infineon.secora.wallet.data.local.StorageRepository
+import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import com.infineon.secora.wallet.databinding.DialogCommonMessageBinding
 import com.infineon.secora.wallet.databinding.FragmentWearablePasscodeBinding
 import com.infineon.secora.wallet.logger.ApplicationLogger
@@ -31,8 +45,9 @@ import kotlinx.coroutines.launch
  *
  * The step is passed in [ARG_STEP]. All six steps render the same screen, so one fragment drives
  * them and [WearablePasscodeStep] supplies the copy and decides what submitting does. Steps that
- * only gather input navigate to the next step carrying what has been entered so far; steps that
- * talk to the secure element call [CdcvmApi] and translate the [CdcvmOutcome].
+ * only gather input keep what has been entered in [PasscodeFlowStore] (memory only, never in the
+ * arguments or saved state) and navigate to the next step; steps that talk to the secure element
+ * call [CdcvmApi] and translate the [CdcvmOutcome].
  *
  * Navigate to it with [argsFor]:
  * ```
@@ -48,31 +63,29 @@ class WearablePasscodeFragment : BaseFragment() {
         /** Which [WearablePasscodeStep] to render. */
         const val ARG_STEP: String = "wearablePasscodeStep"
 
-        /** Passcode carried from the first screen of setup or change into its confirm screen. */
-        const val ARG_PENDING_PASSCODE: String = "wearablePendingPasscode"
-
-        /** Current passcode carried through the change flow so the final step can send both. */
-        const val ARG_CURRENT_PASSCODE: String = "wearableCurrentPasscode"
         const val ARG_NAVIGATE_TO_SETTINGS: String = "wearableNavigationToSettings"
 
         /**
-         * Builds the arguments for a step.
+         * Builds the arguments for a step. Passcodes never go into the arguments; the flow keeps them in
+         * [PasscodeFlowStore].
          *
          * @param step Step to render.
-         * @param pendingPasscode Passcode chosen on a previous screen, for the confirm steps.
-         * @param currentPasscode Existing passcode, for the change flow.
+         * @param navigateToSettings True to open the wearable settings when the flow ends.
          */
         fun argsFor(
             step: WearablePasscodeStep,
-            pendingPasscode: String? = null,
-            currentPasscode: String? = null,
             navigateToSettings: Boolean = false,
         ): Bundle = Bundle().apply {
             putString(ARG_STEP, step.name)
-            pendingPasscode?.let { putString(ARG_PENDING_PASSCODE, it) }
-            currentPasscode?.let { putString(ARG_CURRENT_PASSCODE, it) }
             putBoolean(ARG_NAVIGATE_TO_SETTINGS, navigateToSettings)
         }
+
+        /** Steps that start a flow: entering one drops any passcode left from an earlier flow. */
+        private val FIRST_STEPS = setOf(
+            WearablePasscodeStep.SETUP,
+            WearablePasscodeStep.VERIFY,
+            WearablePasscodeStep.CHANGE_CURRENT
+        )
     }
 
     private val logger: ApplicationLogger = getApplicationLogger(this::class.java.simpleName)
@@ -85,13 +98,53 @@ class WearablePasscodeFragment : BaseFragment() {
             ?: WearablePasscodeStep.VERIFY
     }
 
-    private val pendingPasscode: String? by lazy { arguments?.getString(ARG_PENDING_PASSCODE) }
-    private val currentPasscode: String? by lazy { arguments?.getString(ARG_CURRENT_PASSCODE) }
+    private val pendingPasscode: String? get() = PasscodeFlowStore.pendingPasscode
+    private val currentPasscode: String? get() = PasscodeFlowStore.currentPasscode
     private val navigateToSettings: Boolean? by lazy { arguments?.getBoolean(ARG_NAVIGATE_TO_SETTINGS) }
 
     /** Guards against a second submit while an APDU exchange is still running. */
     private var submitting = false
 
+    /**
+     * Starts a new flow with no passcode left from an earlier one when this is the first step.
+     */
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && step in FIRST_STEPS) {
+            PasscodeFlowStore.clear()
+        }
+    }
+
+    /**
+     * Drops the passcodes of the flow when its first step is left, for example with the back button.
+     */
+    override fun onDestroy() {
+        if (isRemoving && step in FIRST_STEPS) {
+            PasscodeFlowStore.clear()
+        }
+        super.onDestroy()
+    }
+
+    /**
+     * Tells whether a later step has the passcodes entered on the earlier screens. They are kept in memory only, so
+     * they are gone after the app process was restarted.
+     */
+    private fun hasEarlierPasscodes(): Boolean = when (step) {
+        WearablePasscodeStep.CONFIRM_SETUP -> pendingPasscode != null
+        WearablePasscodeStep.CHANGE_NEW -> currentPasscode != null
+        WearablePasscodeStep.CHANGE_CONFIRM -> pendingPasscode != null && currentPasscode != null
+        else -> true
+    }
+
+    /**
+     * Inflates the passcode screen, sets the title, message and button text for the current step, and configures
+     * the masked, paste-disabled digit boxes and the submit action.
+     *
+     * @param inflater The layout inflater used to inflate views in this fragment.
+     * @param container The parent view that the fragment's UI should attach to.
+     * @param savedInstanceState The saved instance state, if available.
+     * @return The root view of the inflated layout.
+     */
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
@@ -103,7 +156,6 @@ class WearablePasscodeFragment : BaseFragment() {
         binding.tvTitle.text = getString(step.titleRes)
         binding.tvMessage.text = getString(step.messageRes)
         binding.btnPasscode.text = getString(step.actionRes)
-        activity.binding.toolbar.toolbarTitle.text = getString(R.string.wearable_passcode_toolbar)
 
         maskDigits()
         UIHelper.setupOtpBoxes(digitBoxes())
@@ -113,19 +165,119 @@ class WearablePasscodeFragment : BaseFragment() {
         return binding.root
     }
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
-        UIHelper.showKeyboard(requireContext(), binding.etBox1)
-        binding.etBox1.requestFocus()
+    /**
+     * Pads the screen by the system bars and by the on-screen keyboard, so the keyboard pushes the content and the
+     * button up instead of covering them. This replaces the `adjustResize` soft input mode, which is deprecated.
+     */
+    private fun applyWindowInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { rootView, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
+            rootView.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard.bottom))
+            WindowInsetsCompat.CONSUMED
+        }
+        ViewCompat.requestApplyInsets(binding.root)
     }
 
+    /**
+     * Initializes the passcode screen and configures back navigation for steps
+     * that require clearing the passcode when navigating to the previous screen.
+     */
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        applyWindowInsets()
+        clearDigits()
+
+        if (!hasEarlierPasscodes()) {
+            // The passcodes of the earlier screens are gone (app restarted): never confirm or change without them.
+            logger.debug("Passcode flow restarted: earlier passcodes are no longer available for $step")
+            showToast(getString(R.string.wearable_passcode_start_again))
+            exitFlow()
+            return
+        }
+
+        val hasPreviousStep = when (step) {
+            WearablePasscodeStep.CONFIRM_SETUP,
+            WearablePasscodeStep.CHANGE_NEW,
+            WearablePasscodeStep.CHANGE_CONFIRM -> true
+            else -> false
+        }
+
+        if (hasPreviousStep) {
+            requireActivity().onBackPressedDispatcher.addCallback(
+                viewLifecycleOwner,
+                object : OnBackPressedCallback(true) {
+                    override fun handleOnBackPressed() {
+                        val navController = findNavController()
+                        navController.previousBackStackEntry
+                            ?.savedStateHandle
+                            ?.set("clear_passcode", true)
+                        navController.popBackStack()
+                    }
+                }
+            )
+        }
+    }
+
+    /**
+     * Configures the toolbar title, profile icon visibility, and back navigation for the passcode screen.
+     */
+    private fun setupToolbar() {
+        activity.supportActionBar?.setDisplayHomeAsUpEnabled(true)
+        if (step == WearablePasscodeStep.VERIFY) {
+            activity.setToolbarTitle(getString(step.titleRes))
+            activity.binding.toolbar.profileIcon.visibility = View.GONE
+        } else {
+            activity.setToolbarTitle(getString(R.string.wearable_passcode_toolbar))
+        }
+    }
+
+    /**
+     * Configures the toolbar and checks whether the passcode should be cleared after returning to this screen.
+     * Removes the saved state flag and clears the entered digits when required.
+     */
+    override fun onResume() {
+        super.onResume()
+        activity.binding.cardView.visibility = View.GONE
+        setupToolbar()
+        val navController = findNavController()
+        val savedStateHandle = navController.currentBackStackEntry?.savedStateHandle
+        val shouldClear = savedStateHandle?.get<Boolean>("clear_passcode") == true
+
+        if (shouldClear) {
+            savedStateHandle.remove<Boolean>("clear_passcode")
+            clearDigits()
+        }
+    }
+
+    /** Shows the main activity's card view again, which [onResume] hides while the passcode screen is visible. */
+    override fun onPause() {
+        super.onPause()
+        activity.binding.cardView.visibility = View.VISIBLE
+    }
+
+    /**
+     * Returns the four passcode digit input boxes.
+     *
+     * @return The digit boxes in display order.
+     */
     private fun digitBoxes() =
         listOf(binding.etBox1, binding.etBox2, binding.etBox3, binding.etBox4)
 
+    /**
+     * Masks the digit boxes so that the entered digits are shown as asterisks.
+     */
     private fun maskDigits() {
         digitBoxes().forEach { it.transformationMethod = AsteriskPasswordTransformationMethod() }
     }
 
+    /**
+     * Joins the text of the digit boxes into one string.
+     *
+     * @return The entered passcode.
+     */
     private fun enteredPasscode(): String =
         digitBoxes().joinToString("") { it.text.toString().trim() }
 
@@ -154,7 +306,14 @@ class WearablePasscodeFragment : BaseFragment() {
 
         // Confirm steps must match what was entered on the previous screen.
         if (!step.collectsNewPasscode && pendingPasscode != null && passcode != pendingPasscode) {
-            showError(getString(R.string.wearable_passcode_mismatch))
+            showToast(getString(R.string.wearable_passcode_mismatch))
+            clearDigits()
+            return
+        }
+
+        // The new passcode must be different from the current one.
+        if (step == WearablePasscodeStep.CHANGE_NEW && passcode == currentPasscode) {
+            showToast(getString(R.string.wearable_passcode_same_as_old))
             clearDigits()
             return
         }
@@ -167,29 +326,31 @@ class WearablePasscodeFragment : BaseFragment() {
     }
 
     /**
-     * Moves to the next input step, carrying forward what has been entered.
+     * Moves to the next input step, keeping what has been entered in [PasscodeFlowStore].
      */
     private fun advance(passcode: String) {
-        val args = when (step) {
-            WearablePasscodeStep.SETUP ->
-                argsFor(WearablePasscodeStep.CONFIRM_SETUP, pendingPasscode = passcode)
+        val nextStep = when (step) {
+            WearablePasscodeStep.SETUP -> {
+                PasscodeFlowStore.setPendingPasscode(passcode)
+                WearablePasscodeStep.CONFIRM_SETUP
+            }
 
-            WearablePasscodeStep.CHANGE_CURRENT ->
-                argsFor(WearablePasscodeStep.CHANGE_NEW, currentPasscode = passcode)
+            WearablePasscodeStep.CHANGE_CURRENT -> {
+                PasscodeFlowStore.setCurrentPasscode(passcode)
+                WearablePasscodeStep.CHANGE_NEW
+            }
 
-            WearablePasscodeStep.CHANGE_NEW ->
-                argsFor(
-                    WearablePasscodeStep.CHANGE_CONFIRM,
-                    pendingPasscode = passcode,
-                    currentPasscode = currentPasscode
-                )
+            WearablePasscodeStep.CHANGE_NEW -> {
+                PasscodeFlowStore.setPendingPasscode(passcode)
+                WearablePasscodeStep.CHANGE_CONFIRM
+            }
 
             else -> {
                 logger.debug("No next step defined for $step")
                 return
             }
         }
-        findNavController().navigate(R.id.wearablePasscodeFragment, args)
+        findNavController().navigate(R.id.wearablePasscodeFragment, argsFor(nextStep))
     }
 
     /**
@@ -203,11 +364,15 @@ class WearablePasscodeFragment : BaseFragment() {
                 submitting = true
                 setBusy(true)
                 lifecycleScope.launch {
+                    logger.debug("sendCommand: step=$step")
                     val outcome = when (step) {
                         WearablePasscodeStep.CONFIRM_SETUP ->
                             CdcvmApi.setupPasscode(requireContext(), passcode)
 
                         WearablePasscodeStep.VERIFY ->
+                              CdcvmApi.verifyPasscode(requireContext(), passcode)
+
+                        WearablePasscodeStep.CHANGE_CURRENT ->
                             CdcvmApi.verifyPasscode(requireContext(), passcode)
 
                         WearablePasscodeStep.CHANGE_CONFIRM ->
@@ -220,8 +385,11 @@ class WearablePasscodeFragment : BaseFragment() {
                         else -> CdcvmOutcome.Failed("unsupported step $step")
                     }
                     submitting = false
-                    setBusy(false)
-                    handleOutcome(outcome)
+                    val isFinalSuccess = outcome is CdcvmOutcome.Success && step != WearablePasscodeStep.CHANGE_CURRENT
+                    if (!isFinalSuccess) {
+                        setBusy(false)
+                    }
+                    handleOutcome(outcome, passcode)
                 }
             },
             onCancelled = {
@@ -234,37 +402,37 @@ class WearablePasscodeFragment : BaseFragment() {
     /**
      * Turns an outcome into either a success exit or an inline error the user can act on.
      */
-    private fun handleOutcome(outcome: CdcvmOutcome) {
+    private fun handleOutcome(outcome: CdcvmOutcome, passcode: String) {
         logger.debug("CDCVM $step: ${outcome.describe()}")
         when (outcome) {
             is CdcvmOutcome.Success -> {
-                showToast(getString(successMessageRes()))
-                exitFlow()
+                if (step == WearablePasscodeStep.CHANGE_CURRENT) {
+                    advance(passcode)
+                } else {
+                    if (step == WearablePasscodeStep.CONFIRM_SETUP || step == WearablePasscodeStep.CHANGE_CONFIRM) {
+                        val appCtx = requireContext().applicationContext
+                        WatchPinSyncStore.save(appCtx, passcode)
+                        PayCardProtocol.onAppPinSet(passcode)
+                        WatchPinBleSync.scheduleSyncAfterConnect(appCtx)
+                    }
+                    // Only an explicit Unlock counts as unlocked on this phone; setup and change do not.
+                    if (step == WearablePasscodeStep.VERIFY) {
+                        CdcvmApi.activeDeviceId()?.let { CdcvmUnlockSession.markUnlocked(it) }
+                    }
+                    hideKeyboard(binding.root)
+                    statusDialog(requireContext(), getString(successMessageRes())) {
+                        exitFlow()
+                    }
+                }
             }
 
             is CdcvmOutcome.WrongPasscode -> {
                 clearDigits()
                 if (outcome.remainingRetries == 0) {
-
-                    val dialogBinding = DialogCommonMessageBinding.inflate(layoutInflater)
-                    val dialog = Dialog(requireContext())
-                    dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-                    dialog.setContentView(dialogBinding.root)
-                    dialog.setCancelable(false)
-                    dialogBinding.txtCancel.visibility = View.GONE
-
-                    dialogBinding.txtTitle.text = getString(R.string.dialog_title)
-                    dialogBinding.txtMessage.text = getString(R.string.wearable_clear_device_locked)
-                    dialogBinding.txtOK.setOnClickListener {
-                        dialog.dismiss()
-                        findNavController().navigate(R.id.cardListFragment)
-                    }
-                    dialog.showSecure()
-
+                    setDeviceBlockedState()
                     return
-
                 }
-                showError(
+                showToast(
                     if (outcome.remainingRetries > 0) {
                         getString(R.string.wearable_passcode_wrong, outcome.remainingRetries)
                     } else {
@@ -274,12 +442,18 @@ class WearablePasscodeFragment : BaseFragment() {
             }
 
             CdcvmOutcome.Blocked -> {
-                showError(getString(R.string.wearable_passcode_blocked))
                 clearDigits()
+                setDeviceBlockedState()
             }
 
             CdcvmOutcome.NotProvisioned -> {
                 showError(getString(R.string.wearable_passcode_not_provisioned))
+            }
+
+            CdcvmOutcome.OffBody -> {
+                // Keep the typed digits: nothing was sent to the wearable, so the user only has to
+                // put it on and press again.
+                showError(getString(R.string.wearable_off_body_verify_blocked))
             }
 
             is CdcvmOutcome.NotConnected -> {
@@ -298,6 +472,39 @@ class WearablePasscodeFragment : BaseFragment() {
         }
     }
 
+    /**
+     * Marks the active device as blocked in local storage and shows a dialog saying the device is locked. Tapping OK
+     * returns to the card list.
+     */
+    private fun setDeviceBlockedState() {
+        val seId = CdcvmApi.activeDeviceId()
+        if (seId != null) {
+            StorageRepository.saveBoolean(PreferenceKey.deviceBlockedSetKey(seId), true)
+        }
+        val dialogBinding = DialogCommonMessageBinding.inflate(layoutInflater)
+        val dialog = Dialog(requireContext())
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.setContentView(dialogBinding.root)
+        dialog.setCancelable(false)
+        dialogBinding.txtCancel.visibility = View.GONE
+
+        dialogBinding.txtTitle.text = getString(R.string.dialog_title)
+        dialogBinding.txtMessage.text = getString(R.string.wearable_clear_device_locked)
+        dialogBinding.txtOK.setOnClickListener {
+            dialog.dismiss()
+            if (!findNavController().popBackStack(R.id.cardListFragment, false)) {
+                findNavController().popBackStack()
+            }
+        }
+        dialog.showSecure()
+
+    }
+
+    /**
+     * Picks the success message for the current step.
+     *
+     * @return The string resource ID of the success message.
+     */
     private fun successMessageRes(): Int = when (step) {
         WearablePasscodeStep.CONFIRM_SETUP -> R.string.wearable_passcode_setup_success
         WearablePasscodeStep.VERIFY -> R.string.wearable_passcode_verify_success
@@ -308,9 +515,16 @@ class WearablePasscodeFragment : BaseFragment() {
      * Leaves the passcode flow once a step succeeded, returning to whatever launched it.
      */
     private fun exitFlow() {
+        PasscodeFlowStore.clear()
         hideKeyboard(binding.root)
         if (navigateToSettings == true) {
             findNavController().navigate(R.id.wearableSettingFragment)
+            return
+        }
+        if (step == WearablePasscodeStep.CONFIRM_SETUP) {
+            if (!findNavController().popBackStack(R.id.cardListFragment, false)) {
+                findNavController().popBackStack()
+            }
             return
         }
         if (!findNavController().popBackStack(R.id.cardListFragment, false)) {
@@ -318,20 +532,36 @@ class WearablePasscodeFragment : BaseFragment() {
         }
     }
 
+    /**
+     * Enables or disables the action button and shows or hides the loading indicator.
+     *
+     * @param busy true while a passcode command is in progress.
+     */
     private fun setBusy(busy: Boolean) {
         binding.btnPasscode.isEnabled = !busy
         activity.showLoading(busy, getString(R.string.wearable_passcode_in_progress))
     }
 
+    /**
+     * Shows an error message below the digit boxes.
+     *
+     * @param message The error text to show.
+     */
     private fun showError(message: String) {
         binding.tvError.text = message
         binding.tvError.visibility = View.VISIBLE
     }
 
+    /**
+     * Hides the error message below the digit boxes.
+     */
     private fun clearError() {
         binding.tvError.visibility = View.INVISIBLE
     }
 
+    /**
+     * Clears all digit boxes, shows the keyboard and puts the focus on the first box.
+     */
     private fun clearDigits() {
         digitBoxes().forEach { it.text?.clear() }
         UIHelper.showKeyboard(requireContext(), binding.etBox1)

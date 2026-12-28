@@ -19,9 +19,12 @@
     <androidx.appcompat.widget.AppCompatTextView
         android:id="@+id/tv_title"
         style="@style/TextStyle600"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/dp0"
         android:gravity="center"
         android:text="@string/wearables"
         android:textSize="@dimen/sp36"
+        android:visibility="gone"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
@@ -62,16 +65,19 @@
                 android:id="@+id/tv_no_device"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
+                android:layout_marginStart="@dimen/dp16"
+                android:layout_marginEnd="@dimen/dp16"
                 android:visibility="gone">
 
                 <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/tvEmptyMessage"
                     style="@style/TextStyle400"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_gravity="center"
                     android:gravity="center"
-                    android:text="@string/add_your_first_wearable"
-                    android:textSize="@dimen/sp18" />
+                    android:text="@string/to_pay_add_first_wearable"
+                    android:textSize="@dimen/sp16" />
             </ScrollView>
 
         </FrameLayout>
@@ -110,7 +116,7 @@
         android:layout_width="0dp"
         android:layout_height="0dp"
         layout="@layout/view_common_progress_bar_scan"
-        app:layout_constraintBottom_toTopOf="@+id/custom_bottom"
+        app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/tv_title" />

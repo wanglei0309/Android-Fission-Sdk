@@ -87,7 +87,7 @@ object FcmDeletedCardHandler {
 
     /**
      * Deletes local card data, fetches pending delete scripts, and runs them when BLE is available.
-     * The reconnect dialog is shown only after getPending returns scripts and BLE is disconnected.
+     * The reconnect dialog is shown only after fetchPending returns scripts and BLE is disconnected.
      */
     private suspend fun processDeletedCard(activity: MainActivity, entityId: String): Boolean {
         logger.debug("FCM card deleted flow started entityId=$entityId")
@@ -147,8 +147,8 @@ object FcmDeletedCardHandler {
     }
 
     /**
-     * Deletes the local card row, calls getPending, and runs delete scripts when scripts exist.
-     * Shows the BLE reconnect dialog only after getPending returns scripts and the wearable is disconnected.
+     * Deletes the local card row, calls fetchPending, and runs delete scripts when scripts exist.
+     * Shows the BLE reconnect dialog only after fetchPending returns scripts and the wearable is disconnected.
      */
     private suspend fun runLocalCleanupAndPendingScripts(
         activity: MainActivity,
@@ -180,7 +180,7 @@ object FcmDeletedCardHandler {
                 )
             ) {
                 is PendingDeleteScriptExecutor.FetchResult.NoScripts -> {
-                    logger.debug("FCM card deleted: no scripts from getPending")
+                    logger.debug("FCM card deleted: no scripts from fetchPending")
                 }
 
                 is PendingDeleteScriptExecutor.FetchResult.Failed -> {
@@ -255,13 +255,13 @@ object FcmDeletedCardHandler {
     }
 
     /**
-     * Logs a failed getPending response for FCM card-delete flows.
+     * Logs a failed fetchPending response for FCM card-delete flows.
      */
     private fun logPendingDeleteFetchFailure(message: String) {
         if (PendingDeleteTaskResponseHelper.isNoPendingDeleteTaskMessage(message)) {
             logger.debug("FCM card deleted: no pending task (already deleted on SE)")
         } else {
-            logger.debug("FCM card deleted getPending failed: $message")
+            logger.debug("FCM card deleted fetchPending failed: $message")
         }
     }
 
@@ -308,6 +308,7 @@ object FcmDeletedCardHandler {
     private fun requestCardListRefresh(activity: MainActivity, entityId: String) {
         CardListFragment.shouldForceApiRefresh = true
         activity.signalCardListRefreshAfterFcmDeleted()
+        activity.navigateToCardListAfterFcmCardDeletedIfOnTermsCondition(entityId)
         activity.navigateToCardListAfterFcmCardDeletedIfOnDetailForCard(entityId)
         logger.debug("FCM card deleted: requested card list refresh")
     }

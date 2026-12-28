@@ -11,7 +11,7 @@ package com.infineon.secora.wallet.utils.helper
 object NfcScriptExecutionTracker {
 
     /**
-     * Call before [com.infineon.secora.wearable.SecoraWearableSDKInterface.executeNfcOperation].
+     * Call before [com.infineon.secora.wallet.domain.wearable.ble.WearableSession.executeNfcOperation].
      */
     fun onNfcScriptStarted() = SecureElementScriptCoordinator.onScriptStarted()
 

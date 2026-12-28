@@ -14,8 +14,7 @@ import android.os.Looper
 import android.view.View
 import androidx.navigation.fragment.findNavController
 import com.infineon.secora.wallet.R
-import com.infineon.secora.wallet.data.local.StorageRepository
-import com.infineon.secora.wallet.data.local.preference.PreferenceKey
+import com.infineon.secora.wallet.data.local.WalletPinHash
 import com.infineon.secora.wallet.databinding.FragmentWalletConfirmPinBinding
 import com.infineon.secora.wallet.ui.fragment.BaseFragment
 import com.infineon.secora.wallet.ui.home.MainActivity
@@ -63,7 +62,7 @@ class ConfirmWalletPinFragment : BaseFragment() {
             binding.txtConfirmPinEntry.setOnPinEnteredListener { str ->
                 if (str.toString().length == 4) {
                     if (str.toString() == enteredPin) {
-                        StorageRepository.saveString(PreferenceKey.WALLET_PIN, enteredPin.toString())
+                        WalletPinHash.save(enteredPin.toString())
                         Handler(Looper.getMainLooper()).post {
                             findNavController().navigate(R.id.deviceListFragment)
                         }

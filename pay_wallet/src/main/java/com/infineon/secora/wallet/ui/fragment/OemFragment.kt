@@ -62,7 +62,7 @@ class OemFragment : BaseFragment() {
 
             saveOemDetails(
                 oemId = binding.editTextOemId.text.toString(),
-                infineonSalesCodeAndGroup = binding.editTextSeType.text.toString()
+                groupId = binding.editTextSeType.text.toString()
             )
         }
         binding.btnCancel.setOnClickListener {
@@ -73,13 +73,20 @@ class OemFragment : BaseFragment() {
         return binding.root
     }
 
-    private fun saveOemDetails(oemId: String, infineonSalesCodeAndGroup: String) {
+    /**
+     * Saves the entered OEM details through the wallet repository and then navigates to the login screen. Does
+     * nothing if the activity is not available or is finishing.
+     *
+     * @param oemId The OEM ID entered by the user.
+     * @param groupId The Infineon sales code and group (SE type) entered by the user.
+     */
+    private fun saveOemDetails(oemId: String, groupId: String) {
         lifecycleScope.launch {
             if (!::activity.isInitialized || activity.isFinishing) return@launch
             WalletRepository.saveOEMDetails(
                 context = activity.applicationContext,
                 oemId = oemId,
-                infineonSalesCodeAndGroup = infineonSalesCodeAndGroup
+                groupId = groupId
             )
             findNavController().navigate(R.id.loginFragment)
         }

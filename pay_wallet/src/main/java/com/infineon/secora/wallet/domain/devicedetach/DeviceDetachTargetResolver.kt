@@ -8,6 +8,8 @@
  **/
 package com.infineon.secora.wallet.domain.devicedetach
 
+import com.infineon.secora.wallet.domain.wearable.ble.bluetoothDevice
+
 import android.Manifest
 import android.bluetooth.BluetoothManager
 import android.content.Context
@@ -185,6 +187,14 @@ object DeviceDetachTargetResolver {
         return seSuffix.ifEmpty { DEFAULT_DEVICE_NAME }
     }
 
+    /**
+     * Reads the Bluetooth name of the remote device with the given address.
+     *
+     * @param context Context used for the permission check and the Bluetooth service.
+     * @param bleAddress BLE address of the wearable; may be blank.
+     * @return The device name, or null if the address is blank, the BLUETOOTH_CONNECT permission is missing, the
+     *   name is empty or the lookup fails.
+     */
     private fun resolveBleDeviceName(context: Context, bleAddress: String): String? {
         val address = bleAddress.trim()
         if (address.isEmpty()) return null

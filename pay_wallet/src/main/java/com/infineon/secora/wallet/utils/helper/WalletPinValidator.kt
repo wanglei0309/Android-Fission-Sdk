@@ -3,6 +3,9 @@
 // SPDX-License-Identifier: MIT
 
 /**
+ * Description: WalletPinValidator.kt checks whether a wallet PIN is too weak to accept, using the zxcvbn strength
+ * estimator.
+ *
  * Wallet PIN strength using [zxcvbn4j](https://github.com/nulab/zxcvbn4j) (MIT License),
  * a Java port of Dropbox’s zxcvbn realistic password-strength estimator.
  *

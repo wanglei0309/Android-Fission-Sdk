@@ -9,9 +9,8 @@
  **/
 package com.infineon.secora.wallet.ui.fragment
 
+import android.app.KeyguardManager
 import android.os.Bundle
-import android.text.method.HideReturnsTransformationMethod
-import android.text.method.PasswordTransformationMethod
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -21,14 +20,21 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
-import com.infineon.secora.wallet.R
+import com.infineon.secora.iwearable.IOdmSharedLink
 import com.infineon.secora.wallet.PayExternalLaunch
+import com.infineon.secora.wallet.PaySharedSecoraBridge
+import com.infineon.secora.wallet.R
+import com.infineon.secora.wallet.domain.wearable.ble.BluetoothStateManager
+import com.infineon.secora.wallet.client.data.models.common.UserLoginResponse
 import com.infineon.secora.wallet.client.operations.middleware.service.SecoraWalletSDK
 import com.infineon.secora.wallet.client.util.AppDispatchers
 import com.infineon.secora.wallet.data.local.StorageRepository
 import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import com.infineon.secora.wallet.databinding.FragmentAuthLoginBinding
 import com.infineon.secora.wallet.domain.walletsdk.WalletRepository
+import com.infineon.secora.wallet.domain.walletsdk.WalletSdkPreferenceBridge
+import com.infineon.secora.wallet.oidc.OIDCFLowHelper.peekJwtClaim
+import com.infineon.secora.wallet.domain.walletsdk.WalletSdkResult
 import com.infineon.secora.wallet.firebase.FirebaseManager
 import com.infineon.secora.wallet.logger.ApplicationLogger
 import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
@@ -42,7 +48,9 @@ import com.infineon.secora.wallet.ui.home.MainActivity
 import com.infineon.secora.wallet.utils.Utils.isNetworkAvailable
 import com.infineon.secora.wallet.utils.constants.BundleKey
 import com.infineon.secora.wallet.utils.constants.Constants.SUCCESS
+import com.infineon.secora.wallet.utils.helper.PasswordVisibilityHelper
 import com.infineon.secora.wallet.utils.helper.UIHelper
+import com.infineon.secora.wallet.utils.hostedui.HostedUIColorFactory
 import com.infineon.secora.wallet.utils.hostedui.HostedUILanguage
 import com.infineon.secora.wearable.SecoraWearableSDK
 import kotlinx.coroutines.launch
@@ -103,22 +111,26 @@ class LoginFragment : BaseFragment() {
 
     /**
      * retrieve fcm token before calling login api.
+     *
+     * @param challenge Attestation challenge pre-fetched for the Google OIDC nonce binding, if
+     *   any; carried through to [walletServerLoginFlow] so the same value is also sent as the
+     *   login request's `challenge` field. Null for Microsoft/Cognito, which don't pre-fetch one.
      */
-    private fun retrieveFcmToken(email: String) {
+    private fun retrieveFcmToken(email: String, challenge: String? = null) {
 
         val fcmToken = StorageRepository.readString(PreferenceKey.FCM_TOKEN)
         if (fcmToken.isNotEmpty()) {
             logger.debug("fcm :: login token present")
-            walletServerLoginFlow(email, fcmToken)
+            walletServerLoginFlow(email, fcmToken, challenge)
             return
         }
         FirebaseManager.fetchToken(
             { token ->
-                logger.debug("fcm :: login Token: $token")
+                logger.debug("fcm :: login Token: ${token.takeLast(6)}")
                 StorageRepository.saveString(PreferenceKey.FCM_TOKEN, token)
-                walletServerLoginFlow(email, token)
+                walletServerLoginFlow(email, token, challenge)
             }, { error ->
-                statusDialog(activity, error ?: getString(R.string.failed_to_fetch_fcm_token))
+                statusDialog(activity, getString(R.string.failed_to_fetch_fcm_token))
                 activity.showLoading(false, "")
                 logger.debug("fcm :: login Token failed to fetch: $error")
             })
@@ -134,7 +146,7 @@ class LoginFragment : BaseFragment() {
             viewLifecycleOwner, object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
                     if (PayExternalLaunch.isHostLaunch()) {
-                        PayExternalLaunch.exitToHost(activity)
+                        PayExternalLaunch.finishWalletKeepingHostBle(activity)
                         return
                     }
                     if (!enableBackPress) {
@@ -176,24 +188,7 @@ class LoginFragment : BaseFragment() {
      * the visibility icon while preserving the cursor position.
      */
     private fun handleLoginPasswordVisibilityToggle() {
-
-        isPasswordVisible = !isPasswordVisible
-
-        if (isPasswordVisible) {
-            binding.etPassword.transformationMethod =
-                HideReturnsTransformationMethod.getInstance()
-            binding.ivToggleEye.setImageResource(R.drawable.eye_open)
-        } else {
-            binding.etPassword.transformationMethod =
-                PasswordTransformationMethod.getInstance()
-            binding.ivToggleEye.setImageResource(R.drawable.eye_slash)
-        }
-
-        // Keep cursor at end
-        binding.etPassword.setSelection(
-            binding.etPassword.text?.length ?: 0
-        )
-
+        PasswordVisibilityHelper.toggle(binding.etPassword, binding.ivToggleEye)
     }
 
     /**
@@ -235,8 +230,20 @@ class LoginFragment : BaseFragment() {
         }
     }
 
+    /**
+     * Whether the device has a secure lock screen (PIN, pattern, password or biometric-backed lock).
+     */
+    private fun isDeviceLockSecure(): Boolean =
+        requireContext().getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+
     /** Handles the Google login button click */
     private fun handleOidcLogin(oidcLoginType: OidcLoginType) {
+        val isSignInFlow = oidcLoginType != OidcLoginType.COGNITO_REGISTER &&
+            oidcLoginType != OidcLoginType.COGNITO_FORGOT_PWD
+        if (isSignInFlow && !isDeviceLockSecure()) {
+            statusDialog(requireActivity(), getString(R.string.device_lock_required_message))
+            return
+        }
         selectedOidcType = oidcLoginType
 
         when {
@@ -274,49 +281,108 @@ class LoginFragment : BaseFragment() {
     }
 
     /**
-     * Handles the Google-based login flow using the SecoraWalletSDK and processes the user session.
+     * Completes the wallet server login.
      *
-     * This function initiates user authentication via the `userLogin()` method provided
-     * by `SecoraWalletSDK`. On a successful response, it:
+     * Reads the stored ID token and sends it with the e-mail, FCM token and challenge through
+     * [WalletRepository.userLogin]. On success it continues to the wallet PIN screens; otherwise it hides
+     * the loader and shows an error dialog.
      *
-     * - Save user-specific information (User ID, Email, Password, Wallet ID, Environment mode) into shared preferences.
-     * - Checks for an existing wallet PIN in preferences.
-     *   - If no PIN is found, navigate to the "Create Wallet PIN" screen.
-     *   - If a PIN exists, navigate to the "Enter Wallet PIN" screen.
-     * - If login fails, shows an error dialog with the returned status message.
-     *
-     * On error (e.g., network issues or SDK errors), it shows a failure dialog with the error message.
-     *
-     * UI operations (like navigation or dialogs) are safely executed on the main thread.
-     *
-     * Dependencies:
-     * - `logger`: For logging debug information.
-     * - Navigation: Uses `findNavController()` to route to next screens based on login outcome.
-     * - `statusDialog()`: Displays feedback to the user in case of errors or failures.
+     * @param email The user's e-mail address.
+     * @param fcmToken The FCM token registered for push notifications.
+     * @param challenge The attestation challenge sent as the login `challenge`, or null.
      */
-    private fun walletServerLoginFlow(email: String, fcmToken: String) {
-        if (fcmToken.isBlank()) {
-            statusDialog(activity, getString(R.string.failed_to_fetch_fcm_token))
-            activity.showLoading(false, "")
-            return
-        }
+    private fun walletServerLoginFlow(email: String, fcmToken: String, challenge: String? = null) {
         lifecycleScope.launch {
             if (!::activity.isInitialized || activity.isFinishing) return@launch
-            val oauthToken = StorageRepository.readString(PreferenceKey.JWT_TOKEN).takeIf { it.isNotBlank() }
-            val sdkResult = WalletRepository.userLogin(email = email, idToken = oauthToken, fcmToken = fcmToken)
-            withContext(AppDispatchers.MAIN) {
-                if (sdkResult.isSuccess) {
-                    sdkResult.response?.let { userResponseBody ->
-                        handleWalletServerLoginSuccess(userResponseBody.statusMessage.toString(), email)
-                    } ?: run {
-                        activity.showLoading(false, "")
-                        statusDialog(activity, getString(R.string.no_response_data_received))
-                    }
-                } else {
-                    activity.showLoading(false, "")
-                    statusDialog(activity, sdkResult.errorMessage)
-                }
+            val idToken = StorageRepository.readString(PreferenceKey.JWT_TOKEN)
+            if (idToken.isBlank()) {
+                activity.showLoading(false, "")
+                statusDialog(activity, getString(R.string.user_session_expired))
+                return@launch
             }
+            WalletSdkPreferenceBridge.prepareForWalletLogin(activity, idToken)
+            peekJwtClaim(idToken, "iss")?.let { iss ->
+                logger.debug("wallet userLogin :: id token iss=$iss")
+            }
+            val sdkResult = requestWalletServerLogin(email, idToken, fcmToken, challenge)
+            withContext(AppDispatchers.MAIN) {
+                handleWalletServerLoginResult(sdkResult, email)
+            }
+        }
+    }
+
+    /**
+     * Calls the wallet server login.
+     *
+     * The SDK always uses the attested login, for every kind of ID token.
+     *
+     * @param email The user's e-mail address.
+     * @param idToken The stored OIDC ID token.
+     * @param fcmToken The FCM token registered for push notifications.
+     * @param challenge The attestation challenge sent as the login `challenge`, or null.
+     * @return The SDK result of the login call.
+     */
+    private suspend fun requestWalletServerLogin(
+        email: String,
+        idToken: String,
+        fcmToken: String,
+        challenge: String?
+    ): WalletSdkResult<UserLoginResponse> {
+        return WalletRepository.userLogin(
+            context = activity,
+            idToken = idToken,
+            fcmToken = fcmToken,
+            challenge = challenge,
+            email = email
+        )
+    }
+
+    /**
+     * Shows the outcome of the wallet server login: continues to the PIN screens on success, otherwise hides the
+     * loader and shows the error. Must run on the main thread.
+     *
+     * @param sdkResult The SDK result of the login call.
+     * @param email The user's e-mail address.
+     */
+    private fun handleWalletServerLoginResult(sdkResult: WalletSdkResult<UserLoginResponse>, email: String) {
+        if (!sdkResult.isSuccess) {
+            activity.showLoading(false, "")
+            preserveHostSharedBleAfterAuthFailure()
+            statusDialog(activity, formatWalletLoginErrorMessage(sdkResult.errorMessage))
+            return
+        }
+        val response = sdkResult.response
+        if (response == null) {
+            activity.showLoading(false, "")
+            preserveHostSharedBleAfterAuthFailure()
+            statusDialog(activity, getString(R.string.no_response_data_received))
+            return
+        }
+        handleWalletServerLoginSuccess(response.statusMessage.orEmpty(), email)
+    }
+
+    /**
+     * Keeps the Fission host GATT up after a failed wallet login so error/reconnect paths do not
+     * release the shared SECORA transport or spawn a second GATT.
+     */
+    private fun preserveHostSharedBleAfterAuthFailure() {
+        if (!PayExternalLaunch.isHostLaunch()) return
+        val mac = StorageRepository.readString(PreferenceKey.SELECTED_DEVICE_ADDRESS).trim()
+        val seId = StorageRepository.readString(PreferenceKey.DEVICE_SE_ID).trim()
+        val protocol = BluetoothStateManager.activeProtocol
+        if (protocol is IOdmSharedLink && protocol.isConnected && mac.isNotEmpty()) {
+            BluetoothStateManager.registerHostProtocol(
+                protocol,
+                mac,
+                seId.takeIf { it.isNotEmpty() }
+            )
+            return
+        }
+        if (PaySharedSecoraBridge.sharedSecoraNeedsRecovery()) {
+            PaySharedSecoraBridge.ensureReady(
+                onReady = { logger.debug("login fail: shared SECORA recovered on host BLE") },
+                onFailure = { logger.debug("login fail: shared SECORA recovery skipped: $it") }
+            )
         }
     }
 
@@ -335,8 +401,26 @@ class LoginFragment : BaseFragment() {
             navigateBasedOnWalletPin()
         } else {
             activity.showLoading(false, "")
-            statusDialog(activity, statusMessage)
+            preserveHostSharedBleAfterAuthFailure()
+            statusDialog(activity, formatWalletLoginErrorMessage(statusMessage))
         }
+    }
+
+    /**
+     * Explains USER_SERVICE_LOGIN_00014 (OIDC issuer not registered on the wallet backend for this OEM/env).
+     */
+    private fun formatWalletLoginErrorMessage(message: String?): String {
+        val raw = message.orEmpty()
+        if (!raw.contains("00014", ignoreCase = true) &&
+            !raw.contains("issuer", ignoreCase = true)
+        ) {
+            return raw.ifEmpty { getString(R.string.no_response_data_received) }
+        }
+        val iss = peekJwtClaim(
+            StorageRepository.readString(PreferenceKey.JWT_TOKEN),
+            "iss"
+        ).orEmpty().ifEmpty { "(unknown)" }
+        return getString(R.string.wallet_login_oidc_issuer_mismatch, iss)
     }
 
     /**
@@ -346,7 +430,11 @@ class LoginFragment : BaseFragment() {
     private fun setScreenConfiguration() {
         lifecycleScope.launch {
             if (activity.isFinishing) return@launch
-            WalletRepository.setScreenConfiguration(context = activity, HostedUILanguage.ENGLISH)
+            WalletRepository.setScreenConfiguration(
+                context = activity,
+                language = HostedUILanguage.ENGLISH,
+                colorConfig = HostedUIColorFactory.colorConfig()
+            )
         }
     }
 
@@ -396,22 +484,34 @@ class LoginFragment : BaseFragment() {
      *
      * Authenticates the user through Google Identity Services and
      * proceeds with wallet server login upon successful authentication.
+     *
+     * Fetches the attestation challenge first and binds it as the Google ID token's `nonce`,
+     * then carries that exact same challenge through to the login call — so the OIDC sign-in
+     * and the attestation are provably tied together. If the
+     * challenge fetch fails, sign-in still proceeds without a nonce rather than blocking login.
      */
-    private fun handleGoogleOidcFlow() {
-        activity.showLoading(true, getString(R.string.text_please_wait))
-        GoogleSignInFlowCoordinator.loginWithGoogle(requireActivity(), { email ->
-            retrieveFcmToken(email)
-        }, { errorMessage ->
-            activity.showLoading(false, "")
-            statusDialog(requireActivity(), errorMessage)
-        })
+    private suspend fun handleGoogleOidcFlow() {
+        activity.showLoading(true, getString(R.string.verify_identity))
+        WalletSdkPreferenceBridge.clearStaleWalletSessionInSdk(requireContext())
+        val challenge = WalletRepository.fetchAttestationChallenge(requireContext())
+        GoogleSignInFlowCoordinator.loginWithGoogle(
+            context = requireActivity(),
+            nonce = challenge,
+            onSuccess = { email ->
+                retrieveFcmToken(email, challenge)
+            },
+            onFailure = { errorMessage ->
+                activity.showLoading(false, "")
+                statusDialog(requireActivity(), errorMessage)
+            }
+        )
     }
 
     /**
      * Starts the Microsoft login flow after validating any existing user session.
      */
     private fun handleMicrosoftLoginOidcFlow() {
-        activity.showLoading(true, getString(R.string.text_please_wait))
+        activity.showLoading(true, getString(R.string.verify_identity))
         MicrosoftSignInFlowCoordinator.checkUserSession({ isUserFound ->
             if (isUserFound) {
                 proceedWithMicrosoftLogOutFlow()
@@ -461,7 +561,7 @@ class LoginFragment : BaseFragment() {
      * Starts the Cognito login flow after validating any existing user session.
      */
     private fun handleCognitoLoginOidcFlow() {
-        activity.showLoading(true, getString(R.string.text_please_wait))
+        activity.showLoading(true, getString(R.string.verify_identity))
         validateUserSession({
             proceedWithCognitoLoginFlow()
         })
@@ -527,6 +627,9 @@ class LoginFragment : BaseFragment() {
         })
     }
 
+    /**
+     * Navigates to the register screen.
+     */
     private fun navigateToRegisterScreen() {
         findNavController().navigate(
             R.id.registerFragment

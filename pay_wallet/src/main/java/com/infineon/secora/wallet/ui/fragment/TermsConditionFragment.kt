@@ -8,9 +8,14 @@
  * to synchronizing with the backend and maintaining the secure element.
  **/
 package com.infineon.secora.wallet.ui.fragment
+import com.infineon.secora.wallet.PayCardProtocol
+import com.infineon.secora.wallet.PayHostFssSync
+import com.infineon.secora.wallet.watch.PayCardWatchSync
+import com.infineon.secora.wallet.watch.WatchCardListSyncCoordinator
 
 import android.app.Activity
 import android.app.Dialog
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -29,6 +34,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
@@ -37,18 +43,17 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.bumptech.glide.Glide
 import com.google.gson.Gson
 import com.infineon.secora.wallet.R
-import com.infineon.secora.wallet.PayHostFssSync
 import com.infineon.secora.wallet.adapter.AuthMethodAdapter
 import com.infineon.secora.wallet.client.data.models.DeleteScriptBase
-import com.infineon.secora.wallet.client.data.models.GetPendingResponse
-import com.infineon.secora.wallet.client.data.models.capturecard.CapturedCardDetail
+import com.infineon.secora.wallet.client.data.models.FetchPendingTasksResponse
+import com.infineon.secora.wallet.client.data.models.capturecard.CaptureCardDetailsResponse
 import com.infineon.secora.wallet.client.data.models.common.ApduCommands
 import com.infineon.secora.wallet.client.data.models.common.AuthenticationMethod
-import com.infineon.secora.wallet.client.data.models.common.DigitizeResponseBody
-import com.infineon.secora.wallet.client.data.models.common.GetActivationResponse
-import com.infineon.secora.wallet.client.data.models.common.NotifyProvisionResponse
+import com.infineon.secora.wallet.client.data.models.common.DigitizeCardResponse
+import com.infineon.secora.wallet.client.data.models.common.GenerateAuthenticationCodeResponse
+import com.infineon.secora.wallet.client.data.models.common.FetchProvisionedDataResponse
 import com.infineon.secora.wallet.client.data.models.common.UpdateCardStatusResponse
-import com.infineon.secora.wallet.client.data.models.common.VerifyActivationResponse
+import com.infineon.secora.wallet.client.data.models.common.VerifyAuthenticationCodeResponse
 import com.infineon.secora.wallet.client.data.models.provision.ApduResponsesItem
 import com.infineon.secora.wallet.client.operations.middleware.callbacks.UiCallback
 import com.infineon.secora.wallet.client.util.AppDispatchers
@@ -56,12 +61,12 @@ import com.infineon.secora.wallet.data.local.StorageRepository
 import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import com.infineon.secora.wallet.databinding.DialogCommonMessageBinding
 import com.infineon.secora.wallet.databinding.FragmentWalletTermsConditionsBinding
-import com.infineon.secora.wallet.utils.helper.showSecure
 import com.infineon.secora.wallet.domain.walletsdk.WalletRepository
 import com.infineon.secora.wallet.domain.walletsdk.WalletSdkResult
 import com.infineon.secora.wallet.domain.wearable.ble.BluetoothStateManager
 import com.infineon.secora.wallet.domain.wearable.ble.BluetoothUiStateManager
 import com.infineon.secora.wallet.domain.wearable.ble.script.ScriptHandler
+import com.infineon.secora.wallet.domain.wearable.ble.WearableSession
 import com.infineon.secora.wallet.firebase.AppEvent
 import com.infineon.secora.wallet.firebase.EventBus
 import com.infineon.secora.wallet.logger.ApplicationLogger
@@ -70,31 +75,34 @@ import com.infineon.secora.wallet.ui.home.MainActivity
 import com.infineon.secora.wallet.ui.widget.AsteriskPasswordTransformationMethod
 import com.infineon.secora.wallet.utils.CommonResponse
 import com.infineon.secora.wallet.utils.IDVType
-import com.infineon.secora.wallet.utils.helper.DigitizationDeleteFlowGate
-import com.infineon.secora.wallet.utils.helper.NfcScriptExecutionTracker
-import com.infineon.secora.wallet.utils.helper.ScriptDataParser
-import com.infineon.secora.wallet.utils.helper.SequenceCounterHelper
 import com.infineon.secora.wallet.utils.StringUtils.isEmptyString
-import com.infineon.secora.wallet.utils.helper.UIHelper
+import com.infineon.secora.wallet.utils.Utils.isNetworkAvailable
 import com.infineon.secora.wallet.utils.constants.BundleKey
+import com.infineon.secora.wallet.utils.helper.CardRedigitizeHelper
+import com.infineon.secora.wallet.utils.constants.Constants
 import com.infineon.secora.wallet.utils.constants.Constants.ACTION_CARD
 import com.infineon.secora.wallet.utils.constants.Constants.ACTION_DEVICE_STATUS_UPDATE
 import com.infineon.secora.wallet.utils.constants.Constants.CARD_PROVISION
 import com.infineon.secora.wallet.utils.constants.Constants.DELETED_STATUS
+import com.infineon.secora.wallet.utils.constants.Constants.DELETE_SCRIPT
 import com.infineon.secora.wallet.utils.constants.Constants.EMAIL_TO_CARDHOLDER_ADDRESS
 import com.infineon.secora.wallet.utils.constants.Constants.FAILED
 import com.infineon.secora.wallet.utils.constants.Constants.PENDING
-import com.infineon.secora.wallet.utils.constants.Constants.PNO_MDES
+import com.infineon.secora.wallet.utils.constants.Constants.PNO_RUPAY
 import com.infineon.secora.wallet.utils.constants.Constants.PNO_VTS
-import com.infineon.secora.wallet.utils.helper.CasdCertificateHelper
-import com.infineon.secora.wallet.utils.constants.Constants.DELETE_SCRIPT
 import com.infineon.secora.wallet.utils.constants.Constants.SCRIPT
 import com.infineon.secora.wallet.utils.constants.Constants.SUCCESS
 import com.infineon.secora.wallet.utils.constants.Constants.SUCCESS_MESSAGE
 import com.infineon.secora.wallet.utils.constants.Constants.SUCCESS_VALUE
 import com.infineon.secora.wallet.utils.constants.Constants.TEXT_TO_CARDHOLDER_NUMBER
 import com.infineon.secora.wallet.utils.constants.JsonKey
-import com.infineon.secora.wearable.SecoraWearableSDK
+import com.infineon.secora.wallet.utils.helper.AppToAppAuthHelper
+import com.infineon.secora.wallet.utils.helper.CasdCertificateHelper
+import com.infineon.secora.wallet.utils.helper.DigitizationDeleteFlowGate
+import com.infineon.secora.wallet.utils.helper.NfcScriptExecutionTracker
+import com.infineon.secora.wallet.utils.helper.ScriptDataParser
+import com.infineon.secora.wallet.utils.helper.UIHelper
+import com.infineon.secora.wallet.utils.helper.showSecure
 import com.infineon.secora.wearable.nfc.ScriptExecutionCallback
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -126,25 +134,18 @@ class TermsConditionFragment : BaseFragment() {
     private var checkCancelBtn: Boolean = false
     private var cardProvisionDataApiTriggered: Boolean = false
 
-    private var capturedCardDetail: CapturedCardDetail? = null
+    private var captureCardDetailsResponse: CaptureCardDetailsResponse? = null
     private var selectedMethod: AuthenticationMethod? = null
     private var eventCollectorJob: Job? = null
     private val isScriptRunning = AtomicBoolean(false)
 
     /**
-     * Represents the available OTP authentication methods.
-     *
-     * Note:
-     * - In Yellow Flow, only two OTP methods are supported: Mobile and Email.
-     * - This enum is used to track the currently active OTP method and
-     *   to enable seamless switching (e.g., via "Try Another Method")
-     *   without showing redundant selection screens.
+     * Receives the result of App-to-App (A2A) authentication from the issuer application.
      */
-
-    enum class OtpMethod {
-        MOBILE,
-        EMAIL
-    }
+    private val issuerAppLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            handleIssuerAppResult(result.resultCode, result.data)
+        }
 
     /**
      * Initializes the activity reference after the view is created.
@@ -158,6 +159,32 @@ class TermsConditionFragment : BaseFragment() {
         activity = (requireActivity() as MainActivity)
         activity.showLoading(false, "")
         updateBluetoothIconState()
+    }
+
+    /** Restores the "Add card" toolbar title when the screen resumes on the nickname step. */
+    override fun onResume() {
+        super.onResume()
+        if (binding.llNickName.root.isVisible) {
+            showAddCardTitle()
+        }
+    }
+
+    /**
+     * Shows the "Add card" toolbar title while the nickname step is visible.
+     */
+    private fun showAddCardTitle() {
+        if (::activity.isInitialized) {
+            activity.setToolbarTitle(getString(R.string.title_add_card))
+        }
+    }
+
+    /**
+     * Returns to the card list, or to the previous screen when the card list is not on the back stack.
+     */
+    private fun popToCardList() {
+        if (!findNavController().popBackStack(R.id.cardListFragment, false)) {
+            findNavController().popBackStack()
+        }
     }
 
     /**
@@ -180,12 +207,8 @@ class TermsConditionFragment : BaseFragment() {
         dismissKeyboardOnTap(requireActivity(), binding.llNickName.root)
         dismissKeyboardOnTap(requireActivity(), binding.root)
 
-        capturedCardDetail = arguments?.getSerializable(BundleKey.CAPTURED_CARD_DETAIL, CapturedCardDetail::class.java)
-        maskedNum = capturedCardDetail?.maskedCardNumber
-
-        val cardType =
-            if (pnoType() == PNO_MDES) getString(R.string.master_card) else getString(R.string.visa)
-        binding.llSuccess.tvCard.text = getString(R.string.formatted_two_values, cardType, maskedNum)
+        captureCardDetailsResponse = arguments?.getSerializable(BundleKey.CAPTURED_CARD_DETAIL, CaptureCardDetailsResponse::class.java)
+        maskedNum = captureCardDetailsResponse?.maskedCardNumber
 
         val status = arguments?.getString(BundleKey.PENDING_STATUS)
         logger.debug("status: $status")
@@ -199,6 +222,13 @@ class TermsConditionFragment : BaseFragment() {
                         findNavController().popBackStack()
                         return
                     }
+
+                    if (binding.llNickName.root.isVisible) {
+                        popToCardList()
+                        return
+                    }
+
+                    if (abortIfOffline(digitizationReferenceNumberCancel.orEmpty())) return
 
                     if (!isNFC()) {
                         checkCancelBtn = true
@@ -231,17 +261,8 @@ class TermsConditionFragment : BaseFragment() {
     private fun handleAuthMethodForPendingStatus(pendingStatus: String?) {
         if (PENDING == pendingStatus) {
             lifecycleScope.launch {
-
-                val pno = arguments?.getString(BundleKey.PNO_TYPE)
-                val dPanSuffix = arguments?.getString(BundleKey.D_PAN_SUFFIX).orEmpty()
                 val digitizationReferenceNumber = arguments?.getString(BundleKey.DIGITIZATION_REFERENCE_NUMBER).toString()
                 val card = StorageRepository.getCardByDigitizationReferenceNumber(requireContext(), digitizationReferenceNumber)
-
-                binding.llSuccess.tvCard.text =
-                    if (pno == PNO_MDES)
-                        getString(R.string.card_mastercard, dPanSuffix)
-                    else
-                        getString(R.string.card_visa, dPanSuffix)
 
                 activity.showLoading(false, "")
                 binding.llSelectOtp.root.visibility = View.VISIBLE
@@ -256,12 +277,12 @@ class TermsConditionFragment : BaseFragment() {
     private fun setupListenersAndReceivers() {
 
         eventCollectorJob = viewLifecycleOwner.lifecycleScope.launch {
-                EventBus.events.collect { event ->
-                    when (event.action) {
-                        ACTION_CARD -> handleRefreshEvent(event)
-                        ACTION_DEVICE_STATUS_UPDATE -> handleSuspendNotification(event)
-                    }
+            EventBus.events.collect { event ->
+                when (event.action) {
+                    ACTION_CARD -> handleRefreshEvent(event)
+                    ACTION_DEVICE_STATUS_UPDATE -> handleSuspendNotification(event)
                 }
+            }
         }
     }
 
@@ -277,7 +298,9 @@ class TermsConditionFragment : BaseFragment() {
         requireActivity().runOnUiThread {
             logger.debug("cardProvisionDataApiTriggered : $cardProvisionDataApiTriggered")
             logger.debug("msgType : $msgType")
-            if (!cardProvisionDataApiTriggered && msgType == CARD_PROVISION) {
+            val isExactProvisionType = msgType.equals(CARD_PROVISION, ignoreCase = true) ||
+                    Constants.REDIGITIZE_PROVISION_TYPES.any { it.equals(msgType, ignoreCase = true) }
+            if (!cardProvisionDataApiTriggered && isExactProvisionType) {
                 cardProvisionDataApiTriggered = true
 
                 binding.llSelectOtp.root.visibility = View.GONE
@@ -298,6 +321,8 @@ class TermsConditionFragment : BaseFragment() {
         super.onDestroyView()
         eventCollectorJob?.cancel()
         eventCollectorJob = null
+        activeAlertDialog?.dismiss()
+        activeAlertDialog = null
     }
 
     /**
@@ -364,6 +389,7 @@ class TermsConditionFragment : BaseFragment() {
         logger.debug("Terms_Data: ${binding.tvInfo.text}")
         val status = arguments?.getString(BundleKey.PENDING_STATUS)
         logger.debug("Pending :: status: $status")
+        binding.selectedDevice.root.visibility = View.GONE
         hideTermsAndConditionViewForPendingCard(status)
         setListeners()
     }
@@ -398,17 +424,8 @@ class TermsConditionFragment : BaseFragment() {
             }
         }
 
-        binding.llSuccess.btnDone.setOnClickListener {
-            val bundle = Bundle().apply {
-                putBoolean(BundleKey.NAVIGATED_AFTER_ADDCARD_FLOW, true)
-            }
-            findNavController().popBackStack()
-            findNavController().navigate(R.id.cardListFragment, bundle)
-        }
-
         binding.llBank.tvRequestCode.setOnClickListener {
             clearOtpBoxes()
-            prepareOtp(binding.llBank.tvTimer, false)
             updateOtpUiAndRestart(selectedMethod!!)
             Toast.makeText(activity,getString(R.string.otp_send), Toast.LENGTH_SHORT).show()
         }
@@ -423,21 +440,38 @@ class TermsConditionFragment : BaseFragment() {
                 binding.llBank.etBox6.text.toString().trim()
             )
 
-            val otp = otpBoxes.joinToString("")
+            val authenticationCode = otpBoxes.joinToString("")
 
-            if (otp.length == 6) {
-                binding.llBank.root.visibility = View.GONE
-                ContextCompat.getColor(requireContext(), R.color.white)
-                    .let { it1 -> binding.loader.progressBar.setBackgroundColor(it1) }
-                activity.showLoading(true, getString(R.string.text_verifying_identity))
-                verifyOTP(otp)
-            } else {
-                showToast(getString(R.string.text_valid_otp))
-            }
+            submitAuthenticationCode(authenticationCode)
         }
 
         binding.llBank.tvTryOtherMethod.setOnClickListener {
             requireActivity().onBackPressedDispatcher.onBackPressed()
+        }
+
+        binding.selectedDevice.imgDeviceSettings.setOnClickListener {
+            navigateToSettings()
+        }
+    }
+
+    /**
+     * Submits the authentication code for verification.
+     *
+     * Updates the authentication UI and displays the verification progress
+     * indicator before initiating the verification request. Displays a validation
+     * message if the authentication code is not six characters long.
+     *
+     * @param authenticationCode Authentication code to be verified.
+     */
+    private fun submitAuthenticationCode(authenticationCode: String) {
+        if (authenticationCode.length == Constants.A2A_AUTHENTICATION_CODE_LENGTH) {
+            binding.llBank.root.visibility = View.GONE
+            ContextCompat.getColor(requireContext(), R.color.white)
+                .let { color -> binding.loader.progressBar.setBackgroundColor(color) }
+            activity.showLoading(true, getString(R.string.text_verifying_identity))
+            verifyAuthenticationCode(authenticationCode)
+        } else {
+            showToast(getString(R.string.text_valid_otp))
         }
     }
 
@@ -450,7 +484,7 @@ class TermsConditionFragment : BaseFragment() {
      * - Attaches AuthMethodAdapter with authentication methods data
      * - Handles item click events via callback
      *
-     * @param digitizeResponse Response object containing authentication methods
+     * @param authenticationMethods Authentication methods returned by `digitizeCard`
      */
     private fun setupAuthMethod(authenticationMethods: ArrayList<AuthenticationMethod>) {
         binding.llSelectOtp.recyclerViewAuthMethod.layoutManager = LinearLayoutManager(activity)
@@ -489,7 +523,7 @@ class TermsConditionFragment : BaseFragment() {
                     ContextCompat.getColor(requireContext(), R.color.white)
                         .let { it1 -> binding.loader.progressBar.setBackgroundColor(it1) }
                     activity.showLoading(true, getString(R.string.text_verifying_identity))
-                    handleVerifyOtpSuccessResponseFlow(45000)
+                    handleVerifyAuthenticationCodeSuccessResponseFlow(45000)
                 }
             }
 
@@ -499,15 +533,113 @@ class TermsConditionFragment : BaseFragment() {
             }
 
             IDVType.CUSTOMER_SERVICE, IDVType.CARDHOLDER_TO_CALL_AUTOMATED_NUMBER, IDVType.CARDHOLDER_TO_CALL_MANNED_NUMBER -> {
-               launchIntent(Intent.ACTION_DIAL,"tel:${authenticationMethod.value}")
+                launchIntent(Intent.ACTION_DIAL,"tel:${authenticationMethod.value}")
             }
 
             IDVType.APP_TO_APP, IDVType.CARDHOLDER_TO_USE_ISSUER_MOBILE_APP -> {
-                launchIntent(Intent.ACTION_VIEW,"market://details?id=${authenticationMethod.value}")
+                launchAppToAppAuthentication(authenticationMethod)
             }
 
             else -> {
                 showOtpScreenAndGenerate(authenticationMethod)
+            }
+        }
+    }
+
+    /**
+     * Starts App-to-App (A2A) authentication for the selected authentication method.
+     *
+     * Launches the issuer application with the request payload. When the method value is
+     * only a package name, opens its Play Store page instead. Shows an error dialog when
+     * the value cannot be used.
+     *
+     * @param authenticationMethod Selected A2A authentication method.
+     */
+    private fun launchAppToAppAuthentication(authenticationMethod: AuthenticationMethod) {
+        when (val target = AppToAppAuthHelper.resolveLaunchTarget(authenticationMethod.value)) {
+            is AppToAppAuthHelper.LaunchTarget.IssuerApp ->
+                launchIssuerApp(target.packageName, target.requestPayload)
+
+            is AppToAppAuthHelper.LaunchTarget.PlayStore ->
+                openPlayStore(target.packageName)
+
+            AppToAppAuthHelper.LaunchTarget.Invalid -> {
+                logger.error("A2A: Invalid authentication method configuration")
+                showAlertDialog(
+                    getString(R.string.text_secora_wallet),
+                    getString(R.string.text_unable_to_process_app_to_app)
+                )
+            }
+        }
+    }
+
+    /**
+     * Launches the issuer application for A2A authentication.
+     *
+     * Opens the Play Store page of the issuer application when it is not installed
+     * or cannot handle the request.
+     *
+     * @param packageName Package name of the issuer application.
+     * @param requestPayload Base64-encoded authentication request payload.
+     */
+    private fun launchIssuerApp(packageName: String, requestPayload: String) {
+        try {
+            issuerAppLauncher.launch(AppToAppAuthHelper.buildIssuerAppIntent(packageName, requestPayload))
+        } catch (_: ActivityNotFoundException) {
+            logger.error("A2A: Issuer application cannot handle the authentication request")
+            showToast(getString(R.string.text_issuer_app_cannot_handle_app_to_app))
+        }
+    }
+
+    /**
+     * Opens the Play Store page of the issuer application.
+     *
+     * @param packageName Package name of the issuer application.
+     */
+    private fun openPlayStore(packageName: String) {
+        try {
+            launchIntent(Intent.ACTION_VIEW, AppToAppAuthHelper.playStoreUri(packageName))
+        } catch (_: ActivityNotFoundException) {
+            logger.error("A2A: No application can open the Play Store page")
+            showAlertDialog(
+                getString(R.string.text_secora_wallet),
+                getString(R.string.text_issuer_app_cannot_handle_app_to_app)
+            )
+        }
+    }
+
+    /**
+     * Handles the result returned by the issuer application after A2A authentication.
+     *
+     * Verifies a valid six-digit authentication code. Tells the user when the
+     * authentication was cancelled, failed or returned an invalid code.
+     *
+     * @param resultCode Result code returned by the issuer application.
+     * @param data Result data returned by the issuer application.
+     */
+    private fun handleIssuerAppResult(resultCode: Int, data: Intent?) {
+        when (resultCode) {
+            Activity.RESULT_OK -> {
+                val authenticationCode = data?.getStringExtra(Constants.A2A_EXTRA_RESPONSE)
+                if (authenticationCode != null &&
+                    AppToAppAuthHelper.isValidAuthenticationCode(authenticationCode)
+                ) {
+                    binding.llSelectOtp.root.visibility = View.GONE
+                    submitAuthenticationCode(authenticationCode)
+                } else {
+                    logger.error("A2A: Invalid authentication code received from the issuer application")
+                    showToast(getString(R.string.text_app_to_app_invalid_code))
+                }
+            }
+
+            Activity.RESULT_CANCELED -> {
+                logger.debug("A2A: Authentication cancelled: ${data?.getStringExtra(Constants.A2A_EXTRA_ERROR)}")
+                showToast(getString(R.string.text_app_to_app_declined))
+            }
+
+            else -> {
+                logger.error("A2A: Unexpected issuer application result: $resultCode")
+                showToast(getString(R.string.text_app_to_app_failed))
             }
         }
     }
@@ -523,21 +655,21 @@ class TermsConditionFragment : BaseFragment() {
             authenticationMethod.apply {
                 value = ""
             }
-            val sdkResult = WalletRepository.generateOTP(
+            val sdkResult = WalletRepository.generateAuthenticationCode(
                 context = requireContext(),
-                paymentAppInstanceId = paymentId.toString(),
-                referenceNumber = tokenRefNumber.toString(),
+                digitizationReferenceNumber = tokenRefNumber.toString(),
+                wearableAppInstanceId = paymentId.toString(),
                 authenticationMethod = authenticationMethod,
             )
 
             activity.showLoading(false, "")
             if (sdkResult.isSuccess) {
-                sdkResult.response?.let { activationResponse ->
-                    if (activationResponse.statusMessage.isNullOrEmpty()) {
+                sdkResult.response?.let { authenticationResponse ->
+                    if (authenticationResponse.statusMessage.isNullOrEmpty()) {
                         return@launch
                     }
-                    if (activationResponse.statusCode == SUCCESS_VALUE) {
-                        handleThreeDesSuccessResponse(activationResponse, sdkResult.statusMessage)
+                    if (authenticationResponse.statusCode == SUCCESS_VALUE) {
+                        handleThreeDesSuccessResponse(authenticationResponse, sdkResult.statusMessage)
                     }
                 }
             } else {
@@ -551,23 +683,23 @@ class TermsConditionFragment : BaseFragment() {
     }
 
     /**
-     * Opens the refreshed 3-D Secure activation URL and continues the verification flow.
+     * Opens the refreshed 3-D Secure authentication URL and continues the verification flow.
      *
-     * @param activationResponse SDK activation response containing the 3DS URL.
+     * @param authenticationResponse SDK authentication response containing the 3DS URL.
      * @param statusMessage      Status message returned by the wallet SDK.
      */
-    private fun handleThreeDesSuccessResponse(activationResponse : GetActivationResponse, statusMessage : String) {
-        if (activationResponse.threeDSActivationURL == null) {
+    private fun handleThreeDesSuccessResponse(authenticationResponse : GenerateAuthenticationCodeResponse, statusMessage : String) {
+        if (authenticationResponse.threeDSActivationURL == null) {
             Toast.makeText(requireContext(),statusMessage, Toast.LENGTH_SHORT).show()
         }
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(activationResponse.threeDSActivationURL))
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(authenticationResponse.threeDSActivationURL))
         startActivity(intent)
 
         binding.llSelectOtp.root.visibility = View.GONE
         ContextCompat.getColor(requireContext(), R.color.white)
             .let { it1 -> binding.loader.progressBar.setBackgroundColor(it1) }
         activity.showLoading(true, getString(R.string.text_verifying_identity))
-        handleVerifyOtpSuccessResponseFlow(45000)
+        handleVerifyAuthenticationCodeSuccessResponseFlow(45000)
     }
 
     /**
@@ -597,10 +729,10 @@ class TermsConditionFragment : BaseFragment() {
         activity.supportActionBar?.setDisplayHomeAsUpEnabled(false)
         CardListFragment.isCardAdded = true
 
-        val paymentAppInstanceId = StorageRepository.readString(PreferenceKey.PAYMENT_APP_INSTANCE_ID)
+        val wearableAppInstanceId = StorageRepository.readString(PreferenceKey.PAYMENT_APP_INSTANCE_ID)
         val suffix = arguments?.getString(BundleKey.D_PAN_SUFFIX)
             ?: maskedNum.toString().takeLast(4)
-        if (enteredNickname.isNotEmpty() && isNicknameDuplicate(enteredNickname, paymentAppInstanceId, suffix)) {
+        if (enteredNickname.isNotEmpty() && isNicknameDuplicate(enteredNickname, wearableAppInstanceId, suffix)) {
 
             showAlertDialog(
                 getString(R.string.text_secora_wallet),
@@ -611,13 +743,13 @@ class TermsConditionFragment : BaseFragment() {
 
         StorageRepository.saveNicknameForCard(
             requireContext(),
-            paymentAppInstanceId,
+            wearableAppInstanceId,
             suffix,
             enteredNickname
         )
         StorageRepository.updateLocalCardNicknameByDpan(
             requireContext(),
-            paymentAppInstanceId,
+            wearableAppInstanceId,
             suffix,
             enteredNickname
         )
@@ -625,8 +757,42 @@ class TermsConditionFragment : BaseFragment() {
             StorageRepository.setLocalUserCardNickname(requireContext(), dRef, enteredNickname)
         }
 
-        binding.llNickName.root.visibility = View.GONE
-        binding.llSuccess.root.visibility = View.VISIBLE
+        val digitizationRef = arguments?.getString(BundleKey.DIGITIZATION_REFERENCE_NUMBER).orEmpty().trim()
+        WatchCardListSyncCoordinator.onLocalCardListChanged("add_card_nickname")
+
+        val nicknameMap = if (digitizationRef.isNotEmpty()) {
+            mapOf(digitizationRef to enteredNickname)
+        } else {
+            emptyMap()
+        }
+
+        val needsWatchSync = PayCardProtocol.transport != null && BluetoothStateManager.isConnected
+        if (needsWatchSync) {
+            activity.showLoading(true, getString(R.string.text_please_wait))
+            val synced = PayCardWatchSync.refreshProvisionAndSyncToWatch(
+                requireContext(),
+                wearableAppInstanceId,
+                nicknameMap,
+            )
+            activity.showLoading(false, "")
+            if (!synced) {
+                WatchCardListSyncCoordinator.markDirty("add_card_nickname_ack_failed")
+                android.widget.Toast.makeText(
+                    requireContext(),
+                    getString(R.string.error_adding_mcm),
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
+                return
+            }
+        }
+
+        PayHostFssSync.onAddCardSuccess()
+        showAlertDialog(
+            title = getString(R.string.text_secora_wallet),
+            message = getString(R.string.card_added_successfully)
+        ) {
+            popToCardList()
+        }
     }
 
     /**
@@ -651,6 +817,7 @@ class TermsConditionFragment : BaseFragment() {
      * Handles Terms Cancel: triggers provision-abort cleanup and card deletion when required.
      */
     private fun handleCancelButtonClickEvent() {
+        PayHostFssSync.onAddCardUserCancelled()
         checkCancelBtn = true
         if (!isNFC()) {
             ensureBleConnectedThenRun(
@@ -717,9 +884,9 @@ class TermsConditionFragment : BaseFragment() {
             R.string.bank_alert_msg_code
         }
         binding.llBank.tvBankNotification.setText(messageRes)
-        prepareOtp(binding.llBank.tvTimer, true)
+        prepareOtp(binding.llBank.tvTimer, true, binding.llBank.tvRequestCode)
         clearOtpBoxes()
-        generateOTP(authenticationMethod)
+        generateAuthenticationCode(authenticationMethod)
     }
 
 
@@ -738,7 +905,7 @@ class TermsConditionFragment : BaseFragment() {
 
     /**
      * Hides digitization / T&C UI while a card removal runs so the user does not briefly
-     * see terms again between delete scripts or during [getPendingTask] sequence-counter reads.
+     * see terms again between delete scripts or during [fetchPendingTasks] calls.
      */
     private fun hideTermsUiForDeletionFlow() {
         binding.tvConditions.visibility = View.GONE
@@ -746,7 +913,6 @@ class TermsConditionFragment : BaseFragment() {
         binding.llBank.root.visibility = View.GONE
         binding.llSelectOtp.root.visibility = View.GONE
         binding.llNickName.root.visibility = View.GONE
-        binding.llSuccess.root.visibility = View.GONE
         binding.selectedDevice.root.visibility = View.GONE
     }
 
@@ -764,9 +930,10 @@ class TermsConditionFragment : BaseFragment() {
                         return
                     }
                     if (binding.llNickName.root.isVisible) {
-                        binding.llSuccess.btnDone.callOnClick()
+                        popToCardList()
                         return
                     }
+                    if (abortIfOffline(digitizationReferenceNumberCancel.orEmpty())) return
 
                     checkCancelBtn = true
                     deleteCard(
@@ -797,6 +964,43 @@ class TermsConditionFragment : BaseFragment() {
     }
 
     /**
+     * navigateToSettings() : It navigates to card setting screen.
+     *
+     */
+    private fun navigateToSettings() {
+        val digitizationReferenceNumber = arguments?.getString(BundleKey.DIGITIZATION_REFERENCE_NUMBER).toString()
+        lifecycleScope.launch {
+            StorageRepository.saveString(PreferenceKey.DIGITIZATION_REFERENCE_NUMBER, digitizationReferenceNumber)
+            val card = StorageRepository.getCardByDigitizationReferenceNumber(requireContext(), digitizationReferenceNumber)
+            val bundle = Bundle().apply {
+                putString(BundleKey.DEVICE_NAME, binding.selectedDevice.textDeviceName.text.toString())
+                putString(BundleKey.PNO_TYPE, arguments?.getString(BundleKey.PNO_TYPE))
+                putString(BundleKey.CARD_STATUS, arguments?.getString(BundleKey.PENDING_STATUS))
+                putString(BundleKey.PAN_SUFFIX, arguments?.getString(BundleKey.D_PAN_SUFFIX))
+                putString(BundleKey.CARD_NICK_NAME, StorageRepository.getNicknameForCard(
+                    paymentId.toString(),
+                    arguments?.getString(BundleKey.D_PAN_SUFFIX).orEmpty(),
+                    requireContext()
+                ))
+                putString(BundleKey.DIGITIZATION_REFERENCE_NUMBER, digitizationReferenceNumber)
+                putString(BundleKey.PAYMENT_APP_INSTANCE_ID, paymentId)
+                putInt(BundleKey.DEFAULT_TAB_INDEX, 1) // Settings tab
+
+                // Add other necessary fields if available
+                putString(BundleKey.CONTACT_NUMBER, card?.contactNumber)
+                putString(BundleKey.PRIVACY_POLICY_URL, card?.privacyPolicyURL)
+                putString(BundleKey.CONTACT_WEBSITE, card?.contactWebsite)
+                putString(BundleKey.TERMS_AND_CONDITIONS_URL, card?.termsAndConditionsURL)
+                putString(BundleKey.CONTACT_EMAIL, card?.contactEmail)
+                putString(BundleKey.BANK_NAME, card?.bankName)
+                putString(BundleKey.CARD_EXP_DATE, card?.cardExpiry)
+                putString(BundleKey.ASSET_ID, card?.cardAssetId)
+            }
+            findNavController().navigate(R.id.detailFragment, bundle)
+        }
+    }
+
+    /**
      * Initiates the card digitization process using the SecoraWallet SDK.
      * This sends the card information to the SDK for digitization and handles callbacks.
      */
@@ -808,23 +1012,26 @@ class TermsConditionFragment : BaseFragment() {
             val clientWalletAccountEmailAddress = StorageRepository.readString(PreferenceKey.EMAIL_ID)
 
             val digitizationRef = arguments?.getString(BundleKey.DIGITIZATION_REFERENCE_NUMBER).toString()
-            val casdCert = if (pnoType() == PNO_VTS && !isNFC()) {
+            val requiresVisaCasdCert = (pnoType() == PNO_VTS || pnoType() == PNO_RUPAY) && !isNFC()
+            val casdCert = if (requiresVisaCasdCert) {
                 CasdCertificateHelper.fetchCasdCertificate(activity.applicationContext, PNO_VTS)
             } else {
                 null
             }
-            if (pnoType() == PNO_VTS && !isNFC() && casdCert.isNullOrBlank()) {
+            if (requiresVisaCasdCert && casdCert.isNullOrBlank()) {
                 activity.showLoading(false, "")
                 deleteDialog(getString(R.string.error_adding_mcm), digitizationRef)
                 return@launch
             }
 
+            val sdScriptParam = arguments?.getString(BundleKey.SD_SCRIPT)
+
             val sdkResult = WalletRepository.digitizeCard(
                 context = activity,
-                paymentAppInstanceId = arguments?.getString(BundleKey.PAYMENT_APP_INSTANCE_ID).toString(),
                 digitizationReferenceNumber = digitizationRef,
+                wearableAppInstanceId = arguments?.getString(BundleKey.PAYMENT_APP_INSTANCE_ID).toString(),
                 clientWalletAccountEmailAddress = clientWalletAccountEmailAddress,
-                sdScript = arguments?.getString(BundleKey.SD_SCRIPT),
+                sdScript = sdScriptParam,
                 casdCert = casdCert,
             )
 
@@ -837,30 +1044,31 @@ class TermsConditionFragment : BaseFragment() {
      *
      * @param sdkResult Result wrapper from [WalletRepository.digitizeCard].
      */
-    private fun handleDigitizeCardSdkResult(sdkResult: WalletSdkResult<DigitizeResponseBody>) {
+    private fun handleDigitizeCardSdkResult(sdkResult: WalletSdkResult<DigitizeCardResponse>) {
         if (!sdkResult.isSuccess) {
             handleDigitizeFailure(sdkResult.errorMessage)
             return
         }
-        val digitizeResponse = sdkResult.response ?: return
-        if (SUCCESS != digitizeResponse.statusMessage) {
-            handleDigitizeFailure(digitizeResponse.statusMessage)
+        val digitizeServerResponse = sdkResult.response ?: return
+        if (SUCCESS != digitizeServerResponse.statusMessage) {
+            handleDigitizeFailure(digitizeServerResponse.statusMessage)
             return
         }
-        tokenRefNumber = digitizeResponse.digitizationReferenceNumber.toString()
-        decision = digitizeResponse.decision.toString()
-        handleDecisionBasedFlow(digitizeResponse)
+        tokenRefNumber = digitizeServerResponse.digitizationReferenceNumber.toString()
+        decision = digitizeServerResponse.decision.toString()
+        CardRedigitizeHelper.markCompleted(tokenRefNumber)
+        handleDecisionBasedFlow(digitizeServerResponse)
     }
 
     /**
      * Determines the next flow based on the card digitization decision.
      */
-    private fun handleDecisionBasedFlow(digitizeResponseBody : DigitizeResponseBody) {
+    private fun handleDecisionBasedFlow(digitizeServerResponseBody : DigitizeCardResponse) {
         if (decision == "APPROVED") {
             scheduleNotifyProvision()
         } else {
             StorageRepository.saveString(PreferenceKey.THREE_DES_AUTH_TIME, LocalDateTime.now().toString())
-            showOtpSelection(digitizeResponseBody)
+            showOtpSelection(digitizeServerResponseBody)
         }
     }
 
@@ -883,13 +1091,13 @@ class TermsConditionFragment : BaseFragment() {
      * Displays the OTP selection UI on the main thread.
      * This allows the user to choose a step-up authentication method.
      */
-    private fun showOtpSelection(digitizeResponseBody : DigitizeResponseBody) {
+    private fun showOtpSelection(digitizeCardResponse : DigitizeCardResponse) {
         requireActivity().runOnUiThread {
             activity.showLoading(false, "")
             binding.tvConditions.visibility = View.GONE
             binding.scrollView.visibility = View.GONE
             binding.llSelectOtp.root.visibility = View.VISIBLE
-            setupAuthMethod(digitizeResponseBody.authenticationMethods?:arrayListOf())
+            setupAuthMethod(digitizeCardResponse.authenticationMethods?:arrayListOf())
         }
     }
 
@@ -904,8 +1112,11 @@ class TermsConditionFragment : BaseFragment() {
     private fun handleDigitizeFailure(errorMessage: String? = null) {
         PayHostFssSync.onAddCardFailed()
         checkCancelBtn = true
+        cardProvisionDataApiTriggered = false
+        isScriptRunning.set(false)
         val tokenRef = resolveProvisionAbortTokenRef()
         activity.showLoading(false, "")
+        if (abortIfOffline(tokenRef)) return
         if (!errorMessage.isNullOrBlank()) {
             handleSessionOrError(errorMessage) {
                 statusDialog(activity, errorMessage)
@@ -964,12 +1175,12 @@ class TermsConditionFragment : BaseFragment() {
                 lifecycleScope.launch {
                     val sdkResult = WalletRepository.fetchProvisionedData(
                         context = safeContext,
-                        paymentAppInstanceId = it,
+                        wearableAppInstanceId = it,
                         digitizationReferenceNumber = it1
                     )
                     if (sdkResult.isSuccess) {
-                        sdkResult.response?.let { notifyProvisionResponse ->
-                            handleSuccessFlowProvisionedData(notifyProvisionResponse)
+                        sdkResult.response?.let { fetchProvisionedDataResponse ->
+                            handleSuccessFlowProvisionedData(fetchProvisionedDataResponse)
                         }
                     } else {
                         activity.showLoading(false, "")
@@ -985,14 +1196,13 @@ class TermsConditionFragment : BaseFragment() {
      *
      * @param response Notify-provision response from the wallet SDK.
      */
-    private fun handleSuccessFlowProvisionedData(response: NotifyProvisionResponse) {
+    private fun handleSuccessFlowProvisionedData(response: FetchProvisionedDataResponse) {
         val commandGroups = getProvisionApduCommandGroups(response)
         if (commandGroups.isNotEmpty()) {
             executeScriptForProvisionedData(commandGroups)
         } else {
             activity.showLoading(false, "")
             logger.debug("Failed Add MCM else null")
-            PayHostFssSync.onAddCardFailed()
             deleteDialog(
                 getString(R.string.failed_to_add_mcm), tokenRefNumber.toString()
             )
@@ -1159,7 +1369,6 @@ class TermsConditionFragment : BaseFragment() {
             }
             return
         }
-        PayHostFssSync.onAddCardFailed()
         deleteDialog(getString(R.string.failed_to_add_mcm), tokenRef)
     }
 
@@ -1174,28 +1383,29 @@ class TermsConditionFragment : BaseFragment() {
 
             val sdkResult = WalletRepository.notifyProvisionStatus(
                 context = activity,
-                paymentAppInstanceId = paymentId!!,
+                wearableAppInstanceId = paymentId!!,
                 digitizationReferenceNumber = tokenRefNumber!!,
                 apduResponses = apduResponses
             )
 
             if (sdkResult.isSuccess) {
                 sdkResult.response?.let { notifyProvisionStatusResponse ->
-                    logger.debug("NotifyProvisionResponse Response apduCommands: ${notifyProvisionStatusResponse.apduCommands.toString()}")
+                    logger.debug("FetchProvisionedDataResponse Response apduCommands: ${notifyProvisionStatusResponse.apduCommands.toString()}")
                     logger.debug("notify Response ${notifyProvisionStatusResponse.statusMessage.toString()}")
 
                     activity.runOnUiThread {
                         activity.showLoading(false, "")
+                        CardListFragment.isCardAdded = true
                         binding.loader.root.visibility = View.GONE
                         binding.tvConditions.visibility = View.GONE
                         binding.scrollView.visibility = View.GONE
+                        binding.selectedDevice.root.visibility = View.GONE
                         binding.llNickName.root.visibility = View.VISIBLE
-                        PayHostFssSync.onAddCardSuccess()
+                        showAddCardTitle()
                     }
                 }
             } else {
                 activity.showLoading(false, "")
-                PayHostFssSync.onAddCardFailed()
                 handleSessionOrError(sdkResult.errorMessage)
             }
         }
@@ -1230,30 +1440,30 @@ class TermsConditionFragment : BaseFragment() {
     }
 
     /**
-     * verifyOtp(): It verifies the entered otp by calling verifyActivationCode API
+     * verifyAuthenticationCode(): It verifies the entered otp by calling verifyAuthenticationCode API
      *
      */
-    private fun verifyOTP(otp: String) {
+    private fun verifyAuthenticationCode(otp: String) {
         authCode?.let {
 
             lifecycleScope.launch {
                 if (activity.isFinishing) return@launch
-                val sdkResult = WalletRepository.verifyOTP(
+                val sdkResult = WalletRepository.verifyAuthenticationCode(
                     context = activity,
-                    paymentAppInstanceId = paymentId.toString(),
-                    referenceNumber = tokenRefNumber.toString(),
-                    authCode = otp
+                    digitizationReferenceNumber = tokenRefNumber.toString(),
+                    wearableAppInstanceId = paymentId.toString(),
+                    authenticationCode = otp
                 )
                 if (sdkResult.isSuccess) {
-                    sdkResult.response?.let { verifyActivationResponse ->
-                        handleVerifyOtpResponseFlow(verifyActivationResponse)
+                    sdkResult.response?.let { verifyAuthenticationCodeResponse ->
+                        handleVerifyAuthenticationCodeResponseFlow(verifyAuthenticationCodeResponse)
                     }
                 } else {
                     activity.showLoading(false, "")
                     activity.showVerifyingBankLoading(false)
                     handleSessionOrError(sdkResult.errorMessage) {
                         activity.runOnUiThread {
-                            handleVerifyOtpErrors(sdkResult.errorMessage)
+                            handleVerifyAuthenticationCodeErrors(sdkResult.errorMessage)
                         }
                     }
                 }
@@ -1262,30 +1472,30 @@ class TermsConditionFragment : BaseFragment() {
     }
 
     /**
-     * Continues the bank-auth flow after OTP verification succeeds or fails.
+     * Continues the bank-auth flow after authentication code verification succeeds or fails.
      *
-     * @param verifyActivationResponse Wallet SDK verify-activation response.
+     * @param verifyAuthenticationCodeResponse Wallet SDK verify-authentication response.
      */
-    private fun handleVerifyOtpResponseFlow(verifyActivationResponse : VerifyActivationResponse) {
-        if (verifyActivationResponse.statusMessage.isNullOrEmpty()) {
+    private fun handleVerifyAuthenticationCodeResponseFlow(verifyAuthenticationCodeResponse : VerifyAuthenticationCodeResponse) {
+        if (verifyAuthenticationCodeResponse.statusMessage.isNullOrEmpty()) {
             activity.showLoading(false, "")
             activity.showVerifyingBankLoading(false)
             return
         }
-        if (verifyActivationResponse.statusCode == SUCCESS_VALUE) {
-            handleVerifyOtpSuccessResponseFlow(12000)
+        if (verifyAuthenticationCodeResponse.statusCode == SUCCESS_VALUE) {
+            handleVerifyAuthenticationCodeSuccessResponseFlow(12000)
         } else {
             activity.showLoading(false, "")
             activity.showVerifyingBankLoading(false)
-            handleVerifyOtpErrors(verifyActivationResponse.statusMessage)
+            handleVerifyAuthenticationCodeErrors(verifyAuthenticationCodeResponse.statusMessage)
         }
     }
 
     /**
-     * Handles the error usecase of verify otp response.
+     * Handles the error usecase of verify authentication code response.
      *
      */
-    private fun handleVerifyOtpErrors(message : String? = "") {
+    private fun handleVerifyAuthenticationCodeErrors(message : String? = "") {
         Toast.makeText(activity,message, Toast.LENGTH_SHORT).show()
         binding.llSelectOtp.root.visibility = View.GONE
         binding.llBank.root.visibility = View.VISIBLE
@@ -1295,7 +1505,7 @@ class TermsConditionFragment : BaseFragment() {
     /**
      * Schedules notify-provision after successful OTP or 3DS verification.
      */
-    private fun handleVerifyOtpSuccessResponseFlow(timeMillis: Long) {
+    private fun handleVerifyAuthenticationCodeSuccessResponseFlow(timeMillis: Long) {
         CoroutineScope(Dispatchers.IO).launch {
             delay(timeMillis)
             if (cardProvisionDataApiTriggered) return@launch
@@ -1311,20 +1521,21 @@ class TermsConditionFragment : BaseFragment() {
      * Generates a One-Time Password (OTP) for the ongoing digitization process.
      * This method calls the SecoraWallet SDK to generate the OTP linked to the current payment ID.
      * It handles both success and error callbacks to update the UI accordingly.
+     * @param authenticationMethod The authentication method selected for generating the authentication code.
      */
-    private fun generateOTP(authenticationMethod: AuthenticationMethod) {
+    private fun generateAuthenticationCode(authenticationMethod: AuthenticationMethod) {
         authCode?.let {
             lifecycleScope.launch {
                 if (activity.isFinishing) return@launch
-                val sdkResult = WalletRepository.generateOTP(
+                val sdkResult = WalletRepository.generateAuthenticationCode(
                     context = activity,
-                    paymentAppInstanceId = paymentId.toString(),
-                    referenceNumber = tokenRefNumber.toString(),
+                    digitizationReferenceNumber = tokenRefNumber.toString(),
+                    wearableAppInstanceId = paymentId.toString(),
                     authenticationMethod = authenticationMethod,
                 )
                 if (sdkResult.isSuccess) {
-                    sdkResult.response?.let { activationResponse ->
-                        handleGenerateOtpResponseFlow(activationResponse)
+                    sdkResult.response?.let { authenticationResponse ->
+                        handleGenerateAuthenticationCodeResponseFlow(authenticationResponse)
                     }
                 } else {
                     activity.showVerifyingBankLoading(false)
@@ -1337,17 +1548,17 @@ class TermsConditionFragment : BaseFragment() {
     }
 
     /**
-     * Shows the OTP entry UI after a successful generate-OTP SDK response.
+     * Shows the authentication Code entry UI after a successful generateAuthenticationCode SDK response.
      *
-     * @param activationResponse Wallet SDK activation response for the selected method.
+     * @param authenticationResponse Wallet SDK authentication response for the selected method.
      */
-    private fun handleGenerateOtpResponseFlow(activationResponse : GetActivationResponse) {
-        if (activationResponse.statusMessage.isNullOrEmpty()) {
+    private fun handleGenerateAuthenticationCodeResponseFlow(authenticationResponse : GenerateAuthenticationCodeResponse) {
+        if (authenticationResponse.statusMessage.isNullOrEmpty()) {
             activity.showVerifyingBankLoading(false)
             return
         }
-        if (activationResponse.statusCode != SUCCESS_VALUE) {
-            Toast.makeText(activity,activationResponse.statusMessage, Toast.LENGTH_SHORT).show()
+        if (authenticationResponse.statusCode != SUCCESS_VALUE) {
+            Toast.makeText(activity,authenticationResponse.statusMessage, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1382,12 +1593,11 @@ class TermsConditionFragment : BaseFragment() {
      * - If tasks exist, invokes [acknowledgePendingTask] with the first scriptId and digitizeRef.
      * - On error or empty response, stops the loading and optionally shows a message.
      */
-    private fun getPendingTask(seId: String, digitizeRef: String, status: String) {
+    private fun fetchPendingTasks(seId: String, digitizeRef: String, status: String) {
 
-        fetchSequenceNumberFromDevice(
-            onRetrieved = { currentSequenceCounter ->
-                logger.debug("currentSequenceCounter : $currentSequenceCounter")
-                handleGetPendingTaskFlow(seId, digitizeRef, status, currentSequenceCounter)
+        runWhenDeviceReady(
+            onReady = {
+                handleFetchPendingTasksFlow(seId, digitizeRef, status)
             },
             onFailed = {
 
@@ -1403,24 +1613,22 @@ class TermsConditionFragment : BaseFragment() {
      * @param digitizeRef   Digitization reference number for the card.
      * @param status        Current card or operation status.
      */
-    private fun handleGetPendingTaskFlow(
+    private fun handleFetchPendingTasksFlow(
         seId: String,
         digitizeRef: String,
-        status: String,
-        currentSequenceCounter: String
+        status: String
     ) {
         lifecycleScope.launch {
-            val sdkResult = WalletRepository.getPendingTask(
+            val sdkResult = WalletRepository.fetchPendingTasks(
                 context = activity,
                 seId = seId,
-                digitizationReferenceNumber = sanitizeDigitizeRef(digitizeRef),
-                currentSequenceCounter = currentSequenceCounter
+                digitizationReferenceNumber = sanitizeDigitizeRef(digitizeRef)
             )
             if (sdkResult.isSuccess) {
-                sdkResult.response?.let { getPendingResponse ->
-                    if (getPendingResponse.statusMessage.isNullOrEmpty()) return@launch
+                sdkResult.response?.let { fetchPendingTasksResponse ->
+                    if (fetchPendingTasksResponse.statusMessage.isNullOrEmpty()) return@launch
                     activity.runOnUiThread {
-                        processPendingTaskResponse(getPendingResponse, seId, status)
+                        processPendingTaskResponse(fetchPendingTasksResponse, seId, status)
                     }
                 }
             } else {
@@ -1444,7 +1652,7 @@ class TermsConditionFragment : BaseFragment() {
     }
 
     /**
-     * Processes the `GetPendingResponse` from the SDK.
+     * Processes the `FetchPendingTasksResponse` from the SDK.
      * Determines the next step based on the response’s status message.
      *
      * @param response The pending task response.
@@ -1452,7 +1660,7 @@ class TermsConditionFragment : BaseFragment() {
      * @param status Current status of the card or operation.
      */
     private fun processPendingTaskResponse(
-        response: GetPendingResponse,
+        response: FetchPendingTasksResponse,
         seId: String,
         status: String
     ) {
@@ -1476,7 +1684,7 @@ class TermsConditionFragment : BaseFragment() {
      * @param status Current task status.
      */
     private fun handleSuccessfulPendingTask(
-        response: GetPendingResponse,
+        response: FetchPendingTasksResponse,
         seId: String,
         status: String
     ) {
@@ -1490,7 +1698,7 @@ class TermsConditionFragment : BaseFragment() {
     }
 
     /**
-     * Acknowledges a pending task received from [getPendingTask] for a card.
+     * Acknowledges a pending task received from [fetchPendingTasks] for a card.
      *
      * This confirms that the pending operation (like deletion) can be completed, as per server request.
      *
@@ -1514,19 +1722,19 @@ class TermsConditionFragment : BaseFragment() {
             val sdkResult = WalletRepository.acknowledgePendingTask(
                 context = activity,
                 seId = seId,
-                scriptId = scriptId,
-                digitizeRef = digitizeRef,
-                status = status
+                scriptId = scriptId.toLong(),
+                digitizationReferenceNumber = digitizeRef,
+                provisionStatus = status
             )
             if (sdkResult.isSuccess) {
-                sdkResult.response?.let { acknowledgeResponse ->
-                    when (acknowledgeResponse.statusMessage) {
+                sdkResult.response?.let { acknowledgePendingTaskResponse ->
+                    when (acknowledgePendingTaskResponse.statusMessage) {
                         CommonResponse.SUCCESS.response -> {
                             // Success case - no action needed
                         }
 
                         else -> {
-                            logger.info("Response status message: ${acknowledgeResponse.statusMessage}")
+                            logger.info("Response status message: ${acknowledgePendingTaskResponse.statusMessage}")
                             // Handle other response cases
                         }
                     }
@@ -1545,7 +1753,7 @@ class TermsConditionFragment : BaseFragment() {
      * @return List of [ApduCommands] groups that contain at least one APDU line.
      */
     private fun getProvisionApduCommandGroups(
-        response: NotifyProvisionResponse
+        response: FetchProvisionedDataResponse
     ): List<ApduCommands> {
         return response.apduCommands
             .orEmpty()
@@ -1605,11 +1813,21 @@ class TermsConditionFragment : BaseFragment() {
             hideTermsUiForDeletionFlow()
         }
 
-        fetchSequenceNumberForProvisionAbort(
-            onRetrieved = { currentSequenceCounter ->
-                logger.debug("currentSequenceCounter : $currentSequenceCounter")
+        if (!isNFC() &&
+            !BluetoothStateManager.isBluetoothTurnedOn(activity)
+        ) {
+            abortProvisionCleanupWithoutBle(
+                tokenRefNumber = tokenRefNumber,
+                status = status,
+                hostActivity = activity
+            )
+            return
+        }
+
+        runWhenDeviceReadyForProvisionAbort(
+            onReady = {
                 handleUpdateCardStatusFLow(
-                    activity, status, tokenRefNumber, currentSequenceCounter, skipSeScriptsWhenDisconnected = false
+                    activity, status, tokenRefNumber, skipSeScriptsWhenDisconnected = false
                 )
             },
             onProceedWithoutBle = {
@@ -1632,9 +1850,8 @@ class TermsConditionFragment : BaseFragment() {
         checkCancelBtn = true
         hostActivity.showLoading(true, hostActivity.getString(R.string.text_please_wait))
         lifecycleScope.launch {
-            val counter = SequenceCounterHelper.resolveSequenceCounter(hostActivity)
             handleUpdateCardStatusFLow(
-                hostActivity, status, tokenRefNumber, counter, skipSeScriptsWhenDisconnected = true
+                hostActivity, status, tokenRefNumber, skipSeScriptsWhenDisconnected = true
             )
         }
     }
@@ -1649,7 +1866,6 @@ class TermsConditionFragment : BaseFragment() {
         activity: MainActivity,
         status: String,
         tokenRefNumber: String,
-        currentSequenceCounter: String,
         skipSeScriptsWhenDisconnected: Boolean = false
     ) {
 
@@ -1665,15 +1881,14 @@ class TermsConditionFragment : BaseFragment() {
                 paymentId.toString()
             )
             val deviceDetails = DeviceDetails(
-                connected = isNFC() || BluetoothStateManager.isConnected,
-                currentSequenceCounter = currentSequenceCounter
+                connected = isNFC() || BluetoothStateManager.isConnected
             )
 
             val sdkResult = WalletRepository.updateCardStatus(
                 context = activity,
-                cardStatus = status,
+                status = status,
                 cardList = selectedCard,
-                paymentAppInstanceId = paymentId.toString(),
+                wearableAppInstanceId = paymentId.toString(),
                 digitizationReferenceNumber = tokenRefNumber,
                 pnoType = pnoType(),
                 deviceDetails = deviceDetails
@@ -1688,7 +1903,9 @@ class TermsConditionFragment : BaseFragment() {
             } else {
                 activity.runOnUiThread {
                     if (activity.isFinishing) return@runOnUiThread
-                    if (skipSeScriptsWhenDisconnected) {
+                    cardProvisionDataApiTriggered = false
+                    isScriptRunning.set(false)
+                    if (skipSeScriptsWhenDisconnected || isOffline()) {
                         finishTermsProvisionAbortCleanup(tokenRefNumber)
                         return@runOnUiThread
                     }
@@ -1716,7 +1933,7 @@ class TermsConditionFragment : BaseFragment() {
         skipSeScriptsWhenDisconnected: Boolean = false
     ) {
         if (updateCardStatusResponse == null) {
-            if (skipSeScriptsWhenDisconnected) {
+            if (skipSeScriptsWhenDisconnected || isOffline()) {
                 finishTermsProvisionAbortCleanup(tokenRefNumber)
                 return
             }
@@ -1768,7 +1985,7 @@ class TermsConditionFragment : BaseFragment() {
     ) {
         activity.runOnUiThread {
             activity.showLoading(true, activity.getString(R.string.text_please_wait))
-            getPendingTask(seId.toString(), tokenRefNumber, SUCCESS)
+            fetchPendingTasks(seId.toString(), tokenRefNumber, SUCCESS)
             if (isAdded) handleDeleteScriptResult(true, response, activity, tokenRefNumber)
             else DigitizationDeleteFlowGate.clearTermsClientDelete()
         }
@@ -1831,17 +2048,14 @@ class TermsConditionFragment : BaseFragment() {
                 executeDeleteScriptWithRetry(response, activity, tokenRefNumber, next, 0)
             } else {
                 activity.showLoading(true, activity.getString(R.string.text_please_wait))
-                getPendingTask(seId.toString(), tokenRefNumber, SUCCESS)
-                if (isAdded) {
-                    handleDeleteScriptResult(true, response, activity, tokenRefNumber)
-                } else {
-                    DigitizationDeleteFlowGate.clearTermsClientDelete()
-                }
+                fetchPendingTasks(seId.toString(), tokenRefNumber, SUCCESS)
+                DigitizationDeleteFlowGate.clearTermsClientDelete()
+                handleDeleteScriptResult(true, response, activity, tokenRefNumber)
             }
             return
         }
         activity.showLoading(false, "")
-        getPendingTask(seId.toString(), tokenRefNumber, FAILED)
+        fetchPendingTasks(seId.toString(), tokenRefNumber, FAILED)
         handleDeleteScriptResult(
             false, response, activity, tokenRefNumber, scriptIndex, attemptIndex
         )
@@ -1885,7 +2099,7 @@ class TermsConditionFragment : BaseFragment() {
             activity,
             activity.getString(R.string.text_unable_to_delete)
         )
-        getPendingTask(seId.toString(), tokenRefNumber, SUCCESS_MESSAGE)
+        fetchPendingTasks(seId.toString(), tokenRefNumber, SUCCESS_MESSAGE)
         if (isAdded) {
             navigateToPaymentFragment()
         }
@@ -1916,12 +2130,9 @@ class TermsConditionFragment : BaseFragment() {
             executeDeleteScriptWithRetryNfc(response, activity, tokenRefNumber, next, 0)
         } else {
             activity.showLoading(true, activity.getString(R.string.text_please_wait))
-            getPendingTask(seId.toString(), tokenRefNumber, SUCCESS)
-            if (isAdded) {
-                handleDeleteScriptResult(true, response, activity, tokenRefNumber)
-            } else {
-                DigitizationDeleteFlowGate.clearTermsClientDelete()
-            }
+            fetchPendingTasks(seId.toString(), tokenRefNumber, SUCCESS)
+            DigitizationDeleteFlowGate.clearTermsClientDelete()
+            handleDeleteScriptResult(true, response, activity, tokenRefNumber)
         }
     }
 
@@ -1969,7 +2180,7 @@ class TermsConditionFragment : BaseFragment() {
             activity.getString(R.string.text_unable_to_delete)
         )
 
-        getPendingTask(
+        fetchPendingTasks(
             seId.toString(),
             tokenRefNumber,
             SUCCESS_MESSAGE
@@ -2015,7 +2226,7 @@ class TermsConditionFragment : BaseFragment() {
         val scriptHandler = createTermsDeleteScriptHandler(activity)
         activity.showLoading(true, activity.getString(R.string.text_deleting_card))
 
-        scriptHandler.deleteScript(jsonBytes).thenAccept { success ->
+        scriptHandler.deleteScriptOnTarget(seId, jsonBytes).thenAccept { success ->
             activity.runOnUiThread {
                 logger.debug(
                     "delete card: Success=$success (script ${scriptIndex + 1}/${deleteList.size}, attempt ${attemptIndex + 1})"
@@ -2084,12 +2295,12 @@ class TermsConditionFragment : BaseFragment() {
         attemptIndex: Int = 0
     ) {
         if (success) {
-            if (!isAdded) return
-
-            lifecycleScope.launch {
-                StorageRepository.removeNicknameForCard(requireContext(), paymentId.toString(), tokenRefNumber)
-                navigateToPaymentFragment()
+            if (isAdded) {
+                activity.lifecycleScope.launch {
+                    StorageRepository.removeNicknameForCard(activity, paymentId.toString(), tokenRefNumber)
+                }
             }
+            navigateToPaymentFragment()
         } else {
             handleDeleteScriptFailure(response, activity, tokenRefNumber, scriptIndex, attemptIndex)
         }
@@ -2123,7 +2334,7 @@ class TermsConditionFragment : BaseFragment() {
                 activity,
                 activity.getString(R.string.text_unable_to_delete)
             )
-            getPendingTask(seId.toString(), tokenRefNumber, SUCCESS_MESSAGE)
+            fetchPendingTasks(seId.toString(), tokenRefNumber, SUCCESS_MESSAGE)
             navigateToPaymentFragment()
         }
     }
@@ -2153,6 +2364,37 @@ class TermsConditionFragment : BaseFragment() {
     }
 
     /**
+     * Returns `true` when the device currently has no network connection.
+     */
+    private fun isOffline(): Boolean = !isNetworkAvailable(context ?: activity)
+
+    /**
+     * Aborts the terms-screen provisioning via [abortTermsProvisionOffline] when offline.
+     *
+     * @param tokenRefNumber Digitization reference number for the card being provisioned.
+     * @return `true` when the device was offline and the flow was aborted, `false` otherwise.
+     */
+    private fun abortIfOffline(tokenRefNumber: String): Boolean {
+        if (!isOffline()) return false
+        abortTermsProvisionOffline(tokenRefNumber)
+        return true
+    }
+
+    /**
+     * Aborts the terms-screen provisioning when there is no network: tells the user why and leaves
+     * the screen, so it never stays on a dead end (the backend cleanup is retried via get-pending-task).
+     *
+     * @param tokenRefNumber Digitization reference number for the aborted card.
+     */
+    private fun abortTermsProvisionOffline(tokenRefNumber: String) {
+        checkCancelBtn = true
+        cardProvisionDataApiTriggered = false
+        isScriptRunning.set(false)
+        showToast(getString(R.string.data_enable))
+        finishTermsProvisionAbortCleanup(tokenRefNumber)
+    }
+
+    /**
      * Completes terms-screen provision-abort cleanup and navigates away from the flow.
      *
      * @param tokenRefNumber Digitization reference number for the aborted card.
@@ -2161,8 +2403,7 @@ class TermsConditionFragment : BaseFragment() {
         DigitizationDeleteFlowGate.clearTermsClientDelete()
         activity.showLoading(false, "")
         lifecycleScope.launch {
-            val counter = SequenceCounterHelper.resolveSequenceCounter(activity)
-            handleGetPendingTaskFlow(seId.toString(), tokenRefNumber, SUCCESS_MESSAGE, counter)
+            handleFetchPendingTasksFlow(seId.toString(), tokenRefNumber, SUCCESS_MESSAGE)
             if (isAdded) {
                 navigateToPaymentFragment()
             }
@@ -2173,6 +2414,9 @@ class TermsConditionFragment : BaseFragment() {
      * Navigates to the payment fragment after successful terms-screen card provisioning.
      */
     private fun navigateToPaymentFragment() {
+        if (::activity.isInitialized && !activity.isFinishing) {
+            activity.showLoading(false, "")
+        }
         if (!isAdded) return
         if (findNavController().currentDestination?.id != R.id.termsFragment) return
         try {
@@ -2245,23 +2489,34 @@ class TermsConditionFragment : BaseFragment() {
      *
      * @param title The dialog title (e.g., app name or status).
      * @param message The dialog body text.
+     * @param onOkClicked Optional action run after the dialog is dismissed with OK.
      */
-    fun showAlertDialog(title: String, message: String) {
+    fun showAlertDialog(title: String, message: String, onOkClicked: (() -> Unit)? = null) {
         (activity as? Activity)?.runOnUiThread {
             val dialogViewBinding = DialogCommonMessageBinding.inflate(layoutInflater)
             val alertDialog = Dialog(requireContext()).apply {
                 requestWindowFeature(Window.FEATURE_NO_TITLE)
                 setContentView(dialogViewBinding.root)
                 setCancelable(false)
+                window?.setBackgroundDrawableResource(android.R.color.transparent)
             }
 
             dialogViewBinding.txtTitle.text = title
             dialogViewBinding.txtMessage.text = message
             dialogViewBinding.txtCancel.visibility = View.GONE
+            dialogViewBinding.view.visibility = View.GONE
 
             dialogViewBinding.txtOK.setOnClickListener {
                 alertDialog.dismiss()
+                if (activeAlertDialog === alertDialog) {
+                    activeAlertDialog = null
+                }
+                // The screen may be gone by now (e.g. a notification opened another one); skip navigation then.
+                if (isAdded && view != null) {
+                    onOkClicked?.invoke()
+                }
             }
+            activeAlertDialog = alertDialog
             alertDialog.showSecure()
         }
     }
@@ -2270,14 +2525,14 @@ class TermsConditionFragment : BaseFragment() {
      * Checks if a given nickname already exists for the same payment app instance.
      *
      * @param nickname The nickname to check for duplication.
-     * @param paymentAppInstanceId The payment app instance ID used to scope the nickname.
+     * @param wearableAppInstanceId The wearable app instance ID used to scope the nickname.
      * @return True if the nickname already exists for this instance, false otherwise.
      */
-    private suspend fun isNicknameDuplicate(nickname: String, paymentAppInstanceId: String, cardId: String): Boolean {
+    private suspend fun isNicknameDuplicate(nickname: String, wearableAppInstanceId: String, cardId: String): Boolean {
         return StorageRepository.isNicknameDuplicate(
             context = requireContext(),
             nickname = nickname,
-            paymentAppInstanceId = paymentAppInstanceId,
+            paymentAppInstanceId = wearableAppInstanceId,
             cardId = cardId
         )
     }
@@ -2303,17 +2558,22 @@ class TermsConditionFragment : BaseFragment() {
         }
     }
 
+    /** Dialog opened by [showAlertDialog]; dismissed in [onDestroyView] so the window is not leaked. */
+    private var activeAlertDialog: Dialog? = null
+
+    private val btStateListener: () -> Unit = {
+        if (isAdded) {
+            updateBluetoothIconState()
+        }
+    }
+
     /**
      * Lifecycle callback:
      * Registers Bluetooth UI state listener when Fragment becomes visible.
      */
     override fun onStart() {
         super.onStart()
-        BluetoothUiStateManager.register(requireContext()) {
-            if (isAdded) {
-                updateBluetoothIconState()
-            }
-        }
+        BluetoothUiStateManager.register(requireContext(), btStateListener)
     }
 
     /**
@@ -2322,9 +2582,7 @@ class TermsConditionFragment : BaseFragment() {
      */
     override fun onStop() {
         super.onStop()
-        BluetoothUiStateManager.unregister {
-            updateBluetoothIconState()
-        }
+        BluetoothUiStateManager.unregister(btStateListener)
     }
 
     /**
@@ -2377,12 +2635,12 @@ class TermsConditionFragment : BaseFragment() {
                 lifecycleScope.launch {
                     val sdkResult = WalletRepository.fetchProvisionedData(
                         context = safeContext,
-                        paymentAppInstanceId = it,
+                        wearableAppInstanceId = it,
                         digitizationReferenceNumber = it1
                     )
                     if (sdkResult.isSuccess) {
-                        sdkResult.response?.let { notifyProvisionResponse ->
-                            handleSuccessFlowNFCProvisionedData(notifyProvisionResponse)
+                        sdkResult.response?.let { fetchProvisionedDataResponse ->
+                            handleSuccessFlowNFCProvisionedData(fetchProvisionedDataResponse)
                         }
                     } else {
                         activity.showLoading(false, "")
@@ -2398,7 +2656,7 @@ class TermsConditionFragment : BaseFragment() {
      *
      * @param response Notify-provision response from the wallet SDK.
      */
-    private fun handleSuccessFlowNFCProvisionedData(response: NotifyProvisionResponse) {
+    private fun handleSuccessFlowNFCProvisionedData(response: FetchProvisionedDataResponse) {
         val commandGroups = getProvisionApduCommandGroups(response)
         if (commandGroups.isNotEmpty()) {
             executeScriptForNFCProvisionedData(commandGroups)
@@ -2482,7 +2740,7 @@ class TermsConditionFragment : BaseFragment() {
                 "aid=${group.appletInstanceAID} lines=${group.apduLines?.size ?: 0}"
         )
 
-        SecoraWearableSDK.getInstance().getInterface().executeNfcOperation(
+        WearableSession.executeNfcOperation(
             requireActivity(),
             SCRIPT,
             transformed,
@@ -2502,7 +2760,7 @@ class TermsConditionFragment : BaseFragment() {
                 }
 
                 override fun onApduProgress(request: String?, response: String?) {
-                    logger.debug("APDU REQUEST=$request \n RESPONSE=$response")
+                    logger.debug("APDU exchanged (reqLen=${request?.length ?: 0}, respLen=${response?.length ?: 0})")
                     if (!request.isNullOrBlank() && !response.isNullOrBlank()) {
                         nfcApduResponses.add(
                             ApduResponsesItem(
@@ -2585,13 +2843,13 @@ class TermsConditionFragment : BaseFragment() {
 
             val sdkResult = WalletRepository.notifyProvisionStatus(
                 context = activity,
-                paymentAppInstanceId = paymentId!!,
+                wearableAppInstanceId = paymentId!!,
                 digitizationReferenceNumber = tokenRefNumber!!,
                 apduResponses = apduResponses
             )
             if (sdkResult.isSuccess) {
                 sdkResult.response?.let { notifyProvisionStatusResponse ->
-                    logger.debug("NotifyProvisionResponse Response apduCommands: ${notifyProvisionStatusResponse.apduCommands.toString()}")
+                    logger.debug("FetchProvisionedDataResponse Response apduCommands: ${notifyProvisionStatusResponse.apduCommands.toString()}")
                     logger.debug("notify Response ${notifyProvisionStatusResponse.statusMessage.toString()}")
 
                     activity.runOnUiThread {
@@ -2599,13 +2857,13 @@ class TermsConditionFragment : BaseFragment() {
                         binding.loader.root.visibility = View.GONE
                         binding.tvConditions.visibility = View.GONE
                         binding.scrollView.visibility = View.GONE
+                        binding.selectedDevice.root.visibility = View.GONE
                         binding.llNickName.root.visibility = View.VISIBLE
-                        PayHostFssSync.onAddCardSuccess()
+                        showAddCardTitle()
                     }
                 }
             } else {
                 activity.showLoading(false, "")
-                PayHostFssSync.onAddCardFailed()
                 handleSessionOrError(sdkResult.errorMessage)
             }
         }
@@ -2649,7 +2907,7 @@ class TermsConditionFragment : BaseFragment() {
             navigateToPaymentFragment()
         })
         NfcScriptExecutionTracker.onNfcScriptStarted()
-        SecoraWearableSDK.getInstance().getInterface().executeNfcOperation(
+        WearableSession.executeNfcOperation(
             requireActivity(),
             DELETE_SCRIPT,
             jsonBytes,
@@ -2712,6 +2970,8 @@ class TermsConditionFragment : BaseFragment() {
                         )
                     }
                 }
-            })
+            },
+            deleteTargetSeId = seId
+        )
     }
 }

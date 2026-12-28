@@ -10,6 +10,7 @@ package com.infineon.secora.wallet.domain.devicedetach
 
 import android.app.Activity
 import com.infineon.secora.wallet.client.data.models.DeleteScriptResponse
+import com.infineon.secora.wallet.client.util.AppDispatchers
 import com.infineon.secora.wallet.domain.walletsdk.WalletRepository
 import com.infineon.secora.wallet.domain.wearable.ble.BluetoothStateManager
 import com.infineon.secora.wallet.domain.wearable.ble.script.ScriptHandler
@@ -17,15 +18,23 @@ import com.infineon.secora.wallet.logger.ApplicationLogger
 import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
 import com.infineon.secora.wallet.ui.home.MainActivity
 import com.infineon.secora.wallet.utils.CommonResponse
+import com.infineon.secora.wallet.utils.helper.DeleteTargetSeId
 import com.infineon.secora.wallet.utils.helper.PendingDeleteScriptExecutionGate
 import com.infineon.secora.wallet.utils.helper.PendingDeleteTaskResponseHelper
 import com.infineon.secora.wallet.utils.helper.ScriptDataParser
 import com.infineon.secora.wallet.utils.helper.SecureElementScriptCoordinator
-import com.infineon.secora.wallet.utils.helper.SequenceCounterHelper
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
 object PendingDeleteScriptExecutor {
+
+    /** Longest wait for the SEID of the connected wearable before delete scripts. */
+    private const val SE_ID_READ_TIMEOUT_SECONDS = DeleteTargetSeId.SE_ID_READ_TIMEOUT_SECONDS
+
+    /** Reason given when the connected wearable is not the one the delete scripts are for. */
+    internal const val SE_ID_MISMATCH_MESSAGE = DeleteTargetSeId.SE_ID_MISMATCH_MESSAGE
 
     private val logger: ApplicationLogger =
         getApplicationLogger(PendingDeleteScriptExecutor::class.java.simpleName)
@@ -37,7 +46,7 @@ object PendingDeleteScriptExecutor {
         data class Failed(val message: String) : Result()
     }
 
-    /** Outcome of a getPending fetch without script execution. */
+    /** Outcome of a fetchPending fetch without script execution. */
     sealed class FetchResult {
         data object NoScripts : FetchResult()
         data class HasScripts(val scripts: List<DeleteScriptResponse>) : FetchResult()
@@ -46,7 +55,7 @@ object PendingDeleteScriptExecutor {
 
     /**
      * Fetches pending delete tasks and executes delete scripts on the secure element.
-     * Requires BLE to be connected before calling getPending (device-detach flow).
+     * Requires BLE to be connected before calling fetchPending (device-detach flow).
      * Shows loading via [onLoading] unless the caller owns the loader for the full flow.
      *
      * @param activity                     Host activity for SDK and script execution.
@@ -63,7 +72,7 @@ object PendingDeleteScriptExecutor {
     ): Result {
         if (!BluetoothStateManager.isDeviceConnected(seId, activity)) {
             logger.debug(
-                "Pending delete: target BLE not connected, skipping getPending and scripts seId=$seId"
+                "Pending delete: target BLE not connected, skipping fetchPending and scripts seId=$seId"
             )
             return Result.NoScripts
         }
@@ -80,7 +89,7 @@ object PendingDeleteScriptExecutor {
                 is FetchResult.HasScripts -> {
                     if (!BluetoothStateManager.isDeviceConnected(seId, activity)) {
                         logger.debug(
-                            "Pending delete: BLE disconnected after getPending, skipping script execution seId=$seId"
+                            "Pending delete: BLE disconnected after fetchPending, skipping script execution seId=$seId"
                         )
                         Result.NoScripts
                     } else {
@@ -99,13 +108,13 @@ object PendingDeleteScriptExecutor {
     }
 
     /**
-     * Calls getPending without requiring BLE (FCM card-deleted flow).
+     * Calls fetchPending without requiring BLE (FCM card-deleted flow).
      * The caller decides when to prompt for reconnect before [executeScripts].
      *
      * @param activity                     Host activity for SDK calls.
      * @param seId                         Secure element ID of the target device.
      * @param digitizationReferenceNumber  Optional card reference to scope the pending task.
-     * @param onLoading                    Called with true/false around the getPending API call.
+     * @param onLoading                    Called with true/false around the fetchPending API call.
      */
     suspend fun fetchPendingScripts(
         activity: MainActivity,
@@ -159,6 +168,17 @@ object PendingDeleteScriptExecutor {
                 return Result.NoScripts
             }
             try {
+                // Delete scripts change the secure element: run them only on the wearable whose SEID they are for.
+                // The target SEID can come from a fallback (stored default device or the connected one), so the
+                // connected wearable is checked first.
+                val connectedSeId = readConnectedSeId(activity)
+                if (!seIdsMatch(seId, connectedSeId)) {
+                    logger.debug(
+                        "Pending delete: connected wearable is not the target (target=$seId " +
+                            "connected=${connectedSeId ?: "unknown"}), not running delete scripts"
+                    )
+                    return Result.Failed(SE_ID_MISMATCH_MESSAGE)
+                }
                 executeDeleteScripts(activity, seId, scripts)
             } finally {
                 PendingDeleteScriptExecutionGate.end(seId)
@@ -176,14 +196,12 @@ object PendingDeleteScriptExecutor {
         seId: String,
         digitizationReferenceNumber: String?
     ): FetchResult {
-        val sequenceCounter = SequenceCounterHelper.resolveSequenceCounter(activity)
-        logger.debug("Pending delete fetch: sequenceCounter=$sequenceCounter seId=$seId")
+        logger.debug("Pending delete fetch: seId=$seId")
 
-        val pendingResult = WalletRepository.getPendingTask(
+        val pendingResult = WalletRepository.fetchPendingTasks(
             context = activity,
             seId = seId,
-            digitizationReferenceNumber = digitizationReferenceNumber,
-            currentSequenceCounter = sequenceCounter
+            digitizationReferenceNumber = digitizationReferenceNumber
         )
 
         if (!pendingResult.isSuccess) {
@@ -220,7 +238,7 @@ object PendingDeleteScriptExecutor {
      *
      * @param activity  Host activity for SDK acknowledge calls.
      * @param seId      Secure element ID of the target device.
-     * @param scripts   Pending delete scripts from getPending.
+     * @param scripts   Pending delete scripts from fetchPending.
      * @return [Result.ScriptsExecuted] with the number of scripts that ran successfully.
      */
     private suspend fun executeDeleteScripts(
@@ -276,11 +294,42 @@ object PendingDeleteScriptExecutor {
     }
 
     /**
+     * Reads the SEID of the connected wearable from its CPLC data.
+     *
+     * @param activity Host activity for the script handler.
+     * @return The SEID, or null when it cannot be read within [SE_ID_READ_TIMEOUT_SECONDS].
+     */
+    private suspend fun readConnectedSeId(activity: MainActivity): String? = withContext(AppDispatchers.IO) {
+        try {
+            // The time limit is set on a copy, so the tracked SEID read itself is not ended by it.
+            ScriptHandler(activity.applicationContext, createSilentCallbacks())
+                .fetchSEId()
+                .copy()
+                .orTimeout(SE_ID_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .join()
+        } catch (e: Exception) {
+            logger.debug("Pending delete: SEID of the connected wearable not read: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    /**
+     * Tells whether the SEID read from the connected wearable is the target SEID. Spaces, dashes and letter case are
+     * ignored.
+     *
+     * @param targetSeId SEID the delete scripts are for.
+     * @param connectedSeId SEID read from the connected wearable, or null when it could not be read.
+     * @return True only when both are present and equal.
+     */
+    internal fun seIdsMatch(targetSeId: String?, connectedSeId: String?): Boolean =
+        DeleteTargetSeId.matches(targetSeId, connectedSeId)
+
+    /**
      * Acknowledges a pending delete task when script id and digitization ref are present.
      *
      * @param activity  Context for the acknowledge API call.
      * @param seId      Secure element ID of the target device.
-     * @param script    Executed or skipped script entry from getPending.
+     * @param script    Executed or skipped script entry from fetchPending.
      */
     private suspend fun acknowledgeIfPossible(
         activity: Activity,
@@ -292,8 +341,8 @@ object PendingDeleteScriptExecutor {
         val result = WalletRepository.acknowledgePendingTask(
             context = activity,
             seId = seId,
-            scriptId = scriptId,
-            digitizeRef = digitizeRef
+            scriptId = scriptId.toLong(),
+            digitizationReferenceNumber = digitizeRef
         )
         if (!result.isSuccess) {
             logger.debug("Device detach acknowledge failed: ${result.errorMessage}")

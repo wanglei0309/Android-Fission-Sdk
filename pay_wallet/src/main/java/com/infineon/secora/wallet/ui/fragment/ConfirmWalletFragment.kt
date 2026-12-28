@@ -18,8 +18,7 @@ import android.view.ViewGroup
 import androidx.activity.OnBackPressedCallback
 import androidx.navigation.fragment.findNavController
 import com.infineon.secora.wallet.R
-import com.infineon.secora.wallet.data.local.StorageRepository
-import com.infineon.secora.wallet.data.local.preference.PreferenceKey
+import com.infineon.secora.wallet.data.local.WalletPinHash
 import com.infineon.secora.wallet.databinding.FragmentWalletPinBinding
 import com.infineon.secora.wallet.logger.ApplicationLogger
 import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
@@ -122,7 +121,7 @@ class ConfirmWalletFragment : BaseFragment() {
                 }
 
                 createOtp -> {
-                    StorageRepository.saveString(PreferenceKey.WALLET_PIN, conformOtp)
+                    WalletPinHash.save(conformOtp)
                     Handler(Looper.getMainLooper()).post {
                         findNavController().navigate(R.id.deviceListFragment)
                     }

@@ -108,7 +108,7 @@ object DeviceDetachUpdateHandler {
 
         try {
             clearDetachPreferences(paymentAppInstanceId)
-            StorageRepository.clearAllLocalCardData(activity)
+            StorageRepository.clearAllLocalCardData(activity, clearUserNicknames = false)
 
             if (target == null) {
                 logger.debug("Device detach: could not resolve target device, navigating to device list")
@@ -149,7 +149,7 @@ object DeviceDetachUpdateHandler {
                 }
             } else {
                 logger.debug(
-                    "Device detach: BLE not connected for seId=$seId, skipping getPending and delete scripts"
+                    "Device detach: BLE not connected for seId=$seId, skipping fetchPending and delete scripts"
                 )
             }
 

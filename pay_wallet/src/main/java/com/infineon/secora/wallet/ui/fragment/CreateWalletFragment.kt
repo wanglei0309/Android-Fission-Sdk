@@ -108,7 +108,19 @@ class CreateWalletFragment : BaseFragment() {
      * @see bioMetric
      */
     fun promptBiometricForWalletAccess() {
-        bioMetric(requireContext())
+        bioMetric(requireContext(), onAuthenticationCancelled = {
+            showBiometricRetryMsg()
+        })
+    }
+
+    /**
+     * Shows the 'authentication required' message and the retry button, and hides the keyboard. It is called when
+     * the biometric prompt is cancelled.
+     */
+    private fun showBiometricRetryMsg() {
+        hideKeyboard(binding.root)
+        binding.tvAuthRequire.visibility = View.VISIBLE
+        binding.btnRetry.visibility = View.VISIBLE
     }
 
     /**
@@ -134,6 +146,11 @@ class CreateWalletFragment : BaseFragment() {
      * if otp length is 4, then navigate to confirm wallet pin fragment
      */
     private fun initListeners() {
+        binding.btnRetry.setOnClickListener {
+            bioMetric(requireContext(), onAuthenticationCancelled = {
+                showBiometricRetryMsg()
+            })
+        }
         binding.btnPin.setOnClickListener {
             val otp =
                 binding.etBox1.text.toString().trim() + binding.etBox2.text.toString()
@@ -154,6 +171,10 @@ class CreateWalletFragment : BaseFragment() {
         }
     }
 
+    /**
+     * Shows a dialog that tells the user the entered wallet PIN is too weak. Tapping OK closes the dialog and clears
+     * the PIN fields.
+     */
     private fun showWeakPinAlert() {
         activity.runOnUiThread {
             val dialogViewBinding = DialogCommonMessageBinding.inflate(layoutInflater)
@@ -174,6 +195,9 @@ class CreateWalletFragment : BaseFragment() {
         }
     }
 
+    /**
+     * Clears the four PIN input boxes, shows the keyboard and puts the focus on the first box.
+     */
     private fun clearPinFields() {
         binding.etBox1.text?.clear()
         binding.etBox2.text?.clear()

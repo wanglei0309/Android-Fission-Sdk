@@ -23,6 +23,7 @@ import com.infineon.secora.wallet.client.util.PropertiesLoader
 import com.infineon.secora.wallet.logger.ApplicationLogger
 import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
 import com.infineon.secora.wallet.domain.wearable.ble.BluetoothStateReceiver
+import com.infineon.secora.wallet.firebase.FirebaseManager
 import com.infineon.secora.wallet.oidc.MicrosoftSignInFlowCoordinator
 import com.infineon.secora.wallet.utils.helper.DeviceIntegrity
 
@@ -33,8 +34,8 @@ import com.infineon.secora.wallet.utils.helper.DeviceIntegrity
  * properties, and registering a Bluetooth broadcast receiver for monitoring
  * device connection states.
  *
- * 本模块作为库集成到宿主 app 时，宿主已有自己的 Application，
- * 因此初始化逻辑收敛到 [initialize]，由宿主在进入支付模块前调用一次。
+ * ��ģ����Ϊ�⼯�ɵ����� app ʱ�����������Լ��� Application��
+ * ��˳�ʼ���߼�������? [initialize]���������ڽ���֧��ģ��ǰ����һ�Ρ�
  */
 class MyApplication : Application() {
 
@@ -52,7 +53,7 @@ class MyApplication : Application() {
          * [BluetoothStateReceiver] to listen for Bluetooth connection and
          * disconnection events.
          *
-         * 幂等：宿主可以在每次进入支付模块时调用。
+         * �ݵȣ�����������ÿ�ν���֧��ģ��ʱ���á�
          */
         @JvmStatic
         @Synchronized
@@ -67,6 +68,11 @@ class MyApplication : Application() {
 
             loadAppProperties(application)
             initializeFirebase(application)
+            com.infineon.secora.wallet.utils.helper.WalletLock.install()
+            kotlin.concurrent.thread(name = "wallet-pin-migration") {
+                runCatching { com.infineon.secora.wallet.data.local.WalletPinHash.migrate() }
+                    .onFailure { logger.error("Wallet PIN migration failed: ${it.message}") }
+            }
             logDeviceIntegrity()
             registerBluetoothReceiver(application)
             initializeAmplify(application)
@@ -137,7 +143,7 @@ class MyApplication : Application() {
             try {
                 Amplify.addPlugin(AWSCognitoAuthPlugin())
                 Amplify.configure(application.applicationContext)
-                logger.debug("AmplifyInit : Amplify Configured")
+                logger.debug("AmplifyInit : Amplify Configured (amplifyconfiguration.json)")
             } catch (e: Exception) {
                 logger.debug("AmplifyInit : Failed to init Amplify : ${e.message}")
             }

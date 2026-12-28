@@ -8,17 +8,18 @@
  **/
 package com.infineon.secora.wallet.ui.fragment
 
-import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.Toast
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -41,7 +42,6 @@ import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicat
 import com.infineon.secora.wallet.ui.home.MainActivity
 import com.infineon.secora.wallet.utils.StringUtils.isEmptyString
 import com.infineon.secora.wallet.utils.helper.showSecure
-import com.infineon.secora.wallet.utils.Utils.isNetworkAvailable
 import com.infineon.secora.wallet.utils.constants.Constants.SUCCESS
 import kotlinx.coroutines.launch
 import java.io.File
@@ -62,7 +62,8 @@ class UserProfileFragment : BaseFragment() {
     private var email: String = ""
     private var profileImage: String = ""
     private var username: String = ""
-    private val isEditEnabled = false
+    private lateinit var toolbarEditView: TextView
+    private var isEditMode = false
 
     companion object {
         private const val TAG = "watcher_added"
@@ -124,22 +125,6 @@ class UserProfileFragment : BaseFragment() {
         }
 
     /**
-     * Launcher to request camera permission before capturing a profile photo.
-     */
-    private val cameraPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) {
-                launchCamera()
-            } else {
-                Toast.makeText(
-                    requireContext(),
-                    getString(R.string.permission_denied),
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-        }
-
-    /**
      * onCreateView method is used to inflate the layout for this fragment
      *
      * @param inflater
@@ -162,11 +147,11 @@ class UserProfileFragment : BaseFragment() {
         loadSavedImage()
 
         if (!isEmptyString(username)) {
-            binding.username.setText(username)
+            binding.username.setText(username.substringBefore("@"))
             binding.username.setTextColor(
                 ContextCompat.getColor(
                     requireContext(),
-                    R.color.light_grey
+                    R.color.darkGrey
                 )
             )
         } else {
@@ -174,47 +159,39 @@ class UserProfileFragment : BaseFragment() {
         }
 
         binding.email.text = StorageRepository.readString(PreferenceKey.EMAIL_ID)
-        binding.tvEdit.setOnClickListener {
-            checkPermissionsAndOpenOptions()
-        }
-        binding.ivEditUser.visibility = View.GONE
-        binding.tvEditUser.visibility = View.GONE
-        binding.profileIcon.setOnClickListener {
-            showImagePreview()
+        binding.email.setTextColor(
+            ContextCompat.getColor(
+                requireContext(),
+                R.color.darkGrey
+            )
+        )
+
+        toolbarEditView = activity.findViewById(R.id.tv_toolbar_edit)
+        setEditMode(false)
+
+        // Enables profile editing and displays the keyboard.
+        toolbarEditView.setOnClickListener {
+            setEditMode(true)
+            editUserName()
+            loadSavedImage()
+            showKeyboard(binding.username)
         }
 
-        binding.ivEditUser.setOnClickListener {
-            if (isEditEnabled) {
-                showKeyboard(binding.username)
-                editUserName()
+        binding.ivCameraOverlay.setOnClickListener {
+            if (isEditMode) {
+                checkPermissionsAndOpenOptions()
+            }
+        }
+
+        binding.profileIcon.setOnClickListener {
+            if (!isEditMode) {
+                showImagePreview()
             }
         }
 
         binding.username.setOnClickListener {
-            if (isEditEnabled) {
+            if (binding.username.isFocusable) {
                 showKeyboard(binding.username)
-                editUserName()
-            }
-        }
-        binding.tvEditUser.setOnClickListener {
-            val username = binding.username.text.toString()
-            if (!isEmptyString(username)) {
-                StorageRepository.saveString(PreferenceKey.USER_NAME, username)
-                binding.username.apply {
-                    isFocusable = false
-                    isFocusableInTouchMode = false
-                    isCursorVisible = false
-                }
-                binding.username.setTextColor(
-                    ContextCompat.getColor(
-                        requireContext(),
-                        R.color.light_grey
-                    )
-                )
-                binding.ivEditUser.visibility = View.VISIBLE
-                binding.tvEditUser.visibility = View.GONE
-                hideKeyboard(binding.clProfile)
-                loadSavedImage()
             }
         }
         handleLogoutButtonEvent()
@@ -235,16 +212,35 @@ class UserProfileFragment : BaseFragment() {
      */
     fun handleLogoutButtonEvent() {
         binding.btnLogout.setOnClickListener {
-            logoutDialog()
+            if (isEditMode) {
+                val editedUsername = binding.username.text.toString().trim()
+
+                if (editedUsername.isEmpty()) {
+                    binding.username.error = getString(R.string.enter_name)
+                    binding.username.requestFocus()
+                    return@setOnClickListener
+                }
+
+                StorageRepository.saveString(
+                    PreferenceKey.USER_NAME,
+                    editedUsername
+                )
+                username = editedUsername
+
+                hideKeyboard(binding.root)
+                setEditMode(false)
+                loadSavedImage()
+            } else {
+                logoutDialog()
+            }
         }
     }
 
 
     /**
-     * This method handles the logout flow,
-     * Triggers the server logout api.
-     * Navigates to login screen on success response or displays the error.
-     *
+     * Handles the logout flow: asks for confirmation, calls the server logout and then always logs the user out on
+     * this device. The Wallet SDK wipes its session data whatever the server answers, and
+     * [navigateToLoginScreen] wipes the app data, so a failed or offline call no longer keeps the user logged in.
      */
     private fun logoutDialog() {
         val dialogBindingView = DialogCommonMessageBinding.inflate(layoutInflater)
@@ -260,28 +256,19 @@ class UserProfileFragment : BaseFragment() {
             alertDialog.dismiss()
         }
         dialogBindingView.txtOK.setOnClickListener {
-            if (!isNetworkAvailable(requireContext())) {
-                confirmDataDialog(getString(R.string.data_enable))
-                return@setOnClickListener
-            }
             alertDialog.dismiss()
 
             lifecycleScope.launch {
                 if (!::activity.isInitialized || activity.isFinishing) return@launch
 
                 activity.showLoading(true, getString(R.string.text_please_wait))
-                val sdkResult = WalletRepository.userLogout()
+                val sdkResult = WalletRepository.userLogout(activity)
                 activity.showLoading(false, "")
 
-                if (sdkResult.isSuccess && sdkResult.statusMessage.equals(SUCCESS, ignoreCase = true)) {
-                    navigateToLoginScreen(getString(R.string.logout_success))
-                    return@launch
+                if (!sdkResult.isSuccess || !sdkResult.statusMessage.equals(SUCCESS, ignoreCase = true)) {
+                    logger.debug("logout: server call failed, logging out on this device only")
                 }
-
-                handleSessionOrError(sdkResult.errorMessage) {
-                    val errorMessage = if (!sdkResult.errorMessage.isNullOrEmpty()) sdkResult.errorMessage else getString(R.string.logout_failed)
-                    statusDialog(activity, errorMessage)
-                }
+                navigateToLoginScreen(getString(R.string.logout_success))
 
             }
         }
@@ -303,30 +290,42 @@ class UserProfileFragment : BaseFragment() {
             hint = ""
         }
 
-        if (binding.username.tag != TAG) {
-            binding.username.addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(
-                    s: CharSequence?,
-                    start: Int,
-                    count: Int,
-                    after: Int
-                ) {
-                    logger.debug("OnBeforeText:- ")
-                }
+    }
 
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    if (!s.isNullOrEmpty()) {
-                        binding.tvEditUser.visibility = View.VISIBLE
-                        binding.ivEditUser.visibility = View.GONE
-                    } else {
-                        binding.tvEditUser.visibility = View.GONE
-                        binding.ivEditUser.visibility = View.VISIBLE
-                    }
-                }
+    /**
+     * Updates the profile screen UI based on the current edit mode.
+     *
+     * Controls the toolbar Edit button, Save/Logout button text,
+     * camera overlay visibility, and username field editability.
+     *
+     * @param enable True to enable edit mode, false to enable view mode.
+     */
+    private fun setEditMode(enable: Boolean) {
+        isEditMode = enable
 
-                override fun afterTextChanged(s: Editable?) = Unit
-            })
-            binding.username.tag = TAG
+        toolbarEditView.visibility = if (enable) View.GONE else View.VISIBLE
+        toolbarEditView.text = getString(R.string.text_edit)
+
+        binding.txtLogout.text = getString(
+            if (enable) R.string.save else R.string.btn_logout
+        )
+
+        binding.ivCameraOverlay.visibility =
+            if (enable) View.VISIBLE else View.GONE
+
+        binding.username.apply {
+            isFocusable = enable
+            isFocusableInTouchMode = enable
+            isCursorVisible = enable
+
+            if (enable) {
+                requestFocus()
+                setSelection(text?.length ?: 0)
+                setTextColor(ContextCompat.getColor(requireContext(), R.color.light_black))
+            } else {
+                clearFocus()
+                setTextColor(ContextCompat.getColor(requireContext(), R.color.darkGrey))
+            }
         }
     }
 
@@ -355,29 +354,20 @@ class UserProfileFragment : BaseFragment() {
             .setTitle(getString(R.string.text_choose_image))
             .setItems(arrayOf(getString(R.string.text_camera), getString(R.string.text_gallery))) { _, which ->
                 when (which) {
-                    0 -> openCamera()
+                    0 -> launchCamera()
                     1 -> openGallery()
                 }
             }
             .create()
-            .showSecure()
+            .showSecure(keepWindowBackground = true)
     }
 
     /**
-     *  This method is used to open the camera.
+     * Opens the system camera app to take a profile photo.
      *
+     * The picture is taken by the system camera app and written to a FileProvider uri in the app cache,
+     * so this app does not need the CAMERA permission.
      */
-    private fun openCamera() {
-        when {
-            ContextCompat.checkSelfPermission(
-                requireContext(),
-                android.Manifest.permission.CAMERA
-            ) == PackageManager.PERMISSION_GRANTED -> launchCamera()
-
-            else -> cameraPermissionLauncher.launch(android.Manifest.permission.CAMERA)
-        }
-    }
-
     private fun launchCamera() {
         val uniqueFileName = "profile_image_${System.currentTimeMillis()}.jpg"
         val imageFile = File(requireContext().cacheDir, uniqueFileName)
@@ -403,45 +393,95 @@ class UserProfileFragment : BaseFragment() {
      *
      */
     private fun loadSavedImage() {
-        val activity = requireActivity() as MainActivity
         username = StorageRepository.readString(PreferenceKey.USER_NAME)
         profileImage = StorageRepository.readString(PreferenceKey.PROFILE_IMAGE)
+            when {
+                isEditMode -> {
+                    Glide.with(requireActivity()).clear(binding.profileIcon)
+                    binding.profileIcon.setImageBitmap(createProfileEmptyCircleBitmap())
+                }
+                !isEmptyString(profileImage) -> {
+                    val uriString = profileImage
 
-        when {
-            !isEmptyString(email) && isEmptyString(username)
-                && isEmptyString(profileImage) -> {
-                binding.profileIcon.setImageBitmap(
-                    activity.createInitialsDrawable(email)
-                )
-            }
-
-            !isEmptyString(username) && isEmptyString(profileImage) -> {
-                binding.profileIcon.setImageBitmap(
-                    activity.createInitialsDrawable(username)
-                )
-            }
-
-            !isEmptyString(profileImage) -> {
-                val uriString = StorageRepository.readString(PreferenceKey.PROFILE_IMAGE)
-
-                if (uriString.isNotEmpty()) {
-                    try {
-                        val savedUri = uriString.toUri()
-                        logger.debug("SavedUri: $savedUri")
-                        Glide.with(requireActivity())
-                            .load(savedUri)
-                            .circleCrop()
-                            .into(binding.profileIcon)
-                    } catch (e: Exception) {
-                        logger.noStackTraceLog("LoadSavedImage ", e)
+                    if (uriString.isNotEmpty()) {
+                        try {
+                            val savedUri = uriString.toUri()
+                            Glide.with(requireActivity())
+                                .load(savedUri)
+                                .circleCrop()
+                                .into(binding.profileIcon)
+                        } catch (e: Exception) {
+                            logger.noStackTraceLog("LoadSavedImage ", e)
+                        }
                     }
                 }
-            }
 
-            else -> {
-                binding.profileIcon.setImageResource(R.drawable.ic_user_avatar)
+                !isEmptyString(username) -> {
+                    binding.profileIcon.setImageBitmap(
+                        createProfileInitialsBitmap(username)
+                    )
+                }
+
+                !isEmptyString(email) -> {
+                    binding.profileIcon.setImageBitmap(
+                        createProfileInitialsBitmap(email.substringBefore("@"))
+                    )
+                }
+
+                else -> {
+                    binding.profileIcon.setImageBitmap(createProfileEmptyCircleBitmap())
+                }
             }
+    }
+
+    /**
+     * Creates a circular bitmap with light grey background (#EEEDED) and bold black initials.
+     */
+    private fun createProfileInitialsBitmap(name: String): Bitmap {
+        val initial = name
+            .trim()
+            .split("\\s+".toRegex())
+            .filter { it.isNotEmpty() }
+            .take(2)
+            .map { it.first().uppercaseChar() }
+            .joinToString("")
+        val size = 260
+
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        val circlePaint = Paint().apply {
+            color = ContextCompat.getColor(requireContext(), R.color.bluetooth_device_select_background)
+            isAntiAlias = true
         }
+        canvas.drawCircle(size / 2f, size / 2f, size / 2f, circlePaint)
+
+        val textPaint = Paint().apply {
+            color = ContextCompat.getColor(requireContext(), R.color.light_black)
+            textSize = size * 0.38f
+            textAlign = Paint.Align.CENTER
+            isAntiAlias = true
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val textY = (canvas.height / 2f - (textPaint.descent() + textPaint.ascent()) / 2f)
+        canvas.drawText(initial, size / 2f, textY, textPaint)
+
+        return bitmap
+    }
+
+    /**
+     * Creates an empty circular bitmap with light grey background (#EEEDED) for edit mode.
+     */
+    private fun createProfileEmptyCircleBitmap(): Bitmap {
+        val size = 260
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val circlePaint = Paint().apply {
+            color = ContextCompat.getColor(requireContext(), R.color.bluetooth_device_select_background)
+            isAntiAlias = true
+        }
+        canvas.drawCircle(size / 2f, size / 2f, size / 2f, circlePaint)
+        return bitmap
     }
 
     /**
@@ -540,7 +580,7 @@ class UserProfileFragment : BaseFragment() {
             requireContext(),
             androidx.appcompat.R.style.Theme_AppCompat_Dialog_Alert
         )
-            .setView(binding.root)
+            .setView(dialogViewBinding.root)
             .setCancelable(true)
             .create()
 
@@ -585,10 +625,23 @@ class UserProfileFragment : BaseFragment() {
             isFocusable = false
             isFocusableInTouchMode = false
             isCursorVisible = false
-            setTextColor(ContextCompat.getColor(requireContext(), R.color.light_grey))
+            setTextColor(
+                ContextCompat.getColor(requireContext(), R.color.light_grey)
+            )
         }
-        ivEditUser.visibility = View.VISIBLE
-        tvEditUser.visibility = View.GONE
+
+        ivCameraOverlay.visibility = View.GONE
+        toolbarEditView.text = getString(R.string.text_edit)
+    }
+
+    /**
+     * Hides the toolbar Edit button, which belongs to the activity, when the profile screen is left.
+     */
+    override fun onDestroyView() {
+        if (::toolbarEditView.isInitialized) {
+            toolbarEditView.visibility = View.GONE
+        }
+        super.onDestroyView()
     }
 
 }

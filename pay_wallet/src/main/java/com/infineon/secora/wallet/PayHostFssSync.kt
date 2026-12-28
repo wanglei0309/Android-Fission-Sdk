@@ -7,14 +7,15 @@ package com.infineon.secora.wallet
 import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
 
 /**
- * Hostï¼ˆFission Appï¼‰ä¸æ‰‹è¡¨ä¹‹é—´çš„åŠŸèƒ½å¼€å…³ FSS åŒæ­¥æ¡¥æ¥ã€‚
+ * Host£¨Fission App£©ÓëÊÖ±íÖ®¼äµÄ¹¦ÄÜ¿ª¹Ø FSS Í¬²½ÇÅ½Ó¡£
  *
- * è‹±é£å‡Œæ”¯ä»˜æ·»å¡æµç¨‹ï¼š
- * - ç”¨æˆ·ç‚¹å‡»ã€Œ+ã€æ·»å¡æ—¶ï¼šAT+FSS:62,1ï¼Œå»¶æ—¶ 50ms åç»§ç»­åŸæµç¨‹
- * - æ·»å¡å®Œæˆï¼šAT+FSS:63,1
- * - æ·»å¡å¤±è´¥ï¼šAT+FSS:64,1
+ * Ó¢·ÉÁèÖ§¸¶Ìí¿¨Á÷³Ì£º
+ * - ÓÃ»§µã»÷¡¸+¡¹Ìí¿¨Ê±£ºAT+FSS:62,1£¨LA66Pro£ºÊÖ±íÒÑÔÚµÈ´ıÒ³Ê±¿ÉÖØ¸´ÏÂ·¢£©
+ * - ÓÃ»§ÍË³öÌí¿¨£ºAT+FSS:62,0£¨Óë 64 Ê§°ÜÇø·Ö£©
+ * - Ìí¿¨Íê³É£ºAT+FSS:63,1£¨LA66Pro£ºÔÚ 0701 ÊÕµ½ 8701 Ö®ºó£©
+ * - Ìí¿¨Ê§°Ü£ºAT+FSS:64,1
  *
- * å…·ä½“ AT å‘é€ç”±å®¿ä¸»é€šè¿‡ [Delegate] å®ç°ï¼ˆé€šå¸¸ä¸º [FissionSdkBleManage]ï¼‰ã€‚
+ * ¾ßÌå AT ·¢ËÍÓÉËŞÖ÷Í¨¹ı [Delegate] ÊµÏÖ£¨Í¨³£Îª [FissionSdkBleManage]£©¡£
  */
 object PayHostFssSync {
 
@@ -23,32 +24,56 @@ object PayHostFssSync {
     @Volatile
     private var addCardSessionActive = false
 
+    /** FSS:63 ·¢³öÊ±¿Ì£¬¹© 0701 Î¬²â¶Ô±È¼ä¸ô¡£ */
+    @Volatile
+    @JvmField
+    var lastFss63AtMs: Long = 0L
+
+    fun interface PaymentIcPowerCallback {
+        fun onResult(powered: Boolean)
+    }
+
     interface Delegate {
         fun notifyInfineonPayAddCardStarting()
+        fun notifyInfineonPayAddCardCancelled()
         fun notifyInfineonPayAddCardSuccess()
         fun notifyInfineonPayAddCardFailed()
+
+        /** ·¢ËÍ AT+ICP:1¡£½á¹ûÓÉ [onPaymentIcPowerResult] ½»»Ø¡£ */
+        fun sendPaymentIcPowerOn()
+
+        /**
+         * µÈ´ıËŞÖ÷ Fission BLE Ö¸Áî¶ÓÁĞÇå¿Õ£¬±ÜÃâÓë Secora APDU ÇÀÁ´Â·£¨0xFF£©¡£
+         */
+        fun awaitHostBleTransportIdle(timeoutMs: Long): Boolean
     }
 
     @Volatile
     var delegate: Delegate? = null
 
-    /** åœ¨ç”¨æˆ·ç‚¹å‡»ã€Œ+ã€æ·»å¡æ—¶è°ƒç”¨ï¼ˆæ¯ä¸ªæ·»å¡ä¼šè¯ä¸€æ¬¡ï¼Œå‘é€ AT+FSS:62,1ï¼‰ã€‚ */
+    private val icpLock = Any()
+    private var pendingIcp: PaymentIcPowerCallback? = null
+
+    /** ÔÚÓÃ»§µã»÷¡¸+¡¹»òÏìÓ¦ÊÖ±í 65 Ê±µ÷ÓÃ£¨·¢ËÍ AT+FSS:62,1£¬LA66Pro ÃİµÈ£©¡£ */
     @JvmStatic
     fun onAddCardStarting() {
-        if (addCardSessionActive) {
-            return
-        }
-        addCardSessionActive = true
         val host = delegate
         if (host == null) {
             logger.debug("onAddCardStarting: no host delegate registered")
+            addCardSessionActive = true
             return
         }
-        logger.debug("onAddCardStarting: FSS f=62")
+        val idempotent = addCardSessionActive
+        addCardSessionActive = true
+        logger.debug("onAddCardStarting: FSS f=62,1 idempotent=$idempotent")
         host.notifyInfineonPayAddCardStarting()
     }
 
-    /** å‘å¡å…¨æµç¨‹æˆåŠŸç»“æŸï¼ˆnotify-provision æˆåŠŸå¹¶è¿›å…¥æˆåŠŸ UIï¼‰æ—¶è°ƒç”¨ã€‚ */
+    /**
+     * LA66Pro£ºÔÚ **0701 ÊÕµ½ 8701** Ö®ºóµ÷ÓÃ£¬·¢ËÍ AT+FSS:63,1 ¹Ø±ÕÊÖ±íÌí¿¨µÈ´ıÒ³¡£
+     * µ÷ÓÃ·½ĞëÏÈÍê³É [com.infineon.secora.wallet.watch.PayCardWatchSync.refreshProvisionAndSyncToWatch]
+     * »ò [com.infineon.secora.wallet.watch.WatchCardListSyncCoordinator.reconcile]¡£
+     */
     @JvmStatic
     fun onAddCardSuccess() {
         if (!addCardSessionActive) {
@@ -60,11 +85,28 @@ object PayHostFssSync {
             logger.debug("onAddCardSuccess: no host delegate registered")
             return
         }
-        logger.debug("onAddCardSuccess: FSS f=63")
+        lastFss63AtMs = System.currentTimeMillis()
+        logger.debug("onAddCardSuccess: FSS f=63 atMs=$lastFss63AtMs")
         host.notifyInfineonPayAddCardSuccess()
     }
 
-    /** æ·»å¡æµç¨‹å¤±è´¥ç»“æŸæ—¶è°ƒç”¨ã€‚ */
+    /** ÓÃ»§Ö÷¶¯ÍË³öÌí¿¨£¨·µ»Ø/È¡Ïû£©£¬¹ØÊÖ±íµÈ´ıÒ³¡£ */
+    @JvmStatic
+    fun onAddCardUserCancelled() {
+        if (!addCardSessionActive) {
+            return
+        }
+        addCardSessionActive = false
+        val host = delegate
+        if (host == null) {
+            logger.debug("onAddCardUserCancelled: no host delegate registered")
+            return
+        }
+        logger.debug("onAddCardUserCancelled: FSS f=62,s=0")
+        host.notifyInfineonPayAddCardCancelled()
+    }
+
+    /** Ìí¿¨Á÷³ÌÊ§°Ü½áÊøÊ±µ÷ÓÃ¡£ */
     @JvmStatic
     fun onAddCardFailed() {
         if (!addCardSessionActive) {
@@ -80,7 +122,49 @@ object PayHostFssSync {
         host.notifyInfineonPayAddCardFailed()
     }
 
-    /** æ”¾å¼ƒå½“å‰æ·»å¡ä¼šè¯ä¸”ä¸å‘é€ç»“æœ FSSï¼ˆæœªå‘é€ f=62 æ—¶ï¼‰ã€‚ */
+    /**
+     * µÈËŞÖ÷ BLE ·¢Íê AT/FSS ÔÙÅÜÖ§¸¶½Å±¾¡£ÎŞ [Delegate] Ê±ÊÓÎªÒÑ¿ÕÏĞ¡£
+     */
+    @JvmStatic
+    fun awaitHostBleTransportIdle(timeoutMs: Long = 8_000L): Boolean =
+        delegate?.awaitHostBleTransportIdle(timeoutMs) ?: true
+
+    /** Ìí¼ÓÉè±¸Ç°Í¨ÖªÊÖ±í¸øÖ§¸¶ IC ÉÏµç¡£ÊÕµ½ AT+ICP:1,1 Ê± powered Îª true¡£ */
+    @JvmStatic
+    fun requestPaymentIcPower(callback: PaymentIcPowerCallback) {
+        val host = delegate
+        if (host == null) {
+            logger.debug("requestPaymentIcPower: no host delegate registered")
+            callback.onResult(false)
+            return
+        }
+        val previous = synchronized(icpLock) {
+            val old = pendingIcp
+            pendingIcp = callback
+            old
+        }
+        previous?.onResult(false)
+        logger.debug("requestPaymentIcPower: AT+ICP:1")
+        host.sendPaymentIcPowerOn()
+    }
+
+    /** ÊÖ±í¶Ô AT+ICP µÄ×îÖÕ½á¹û¡£powered Îª true ½ö±íÊ¾ AT+ICP:1,1¡£ */
+    @JvmStatic
+    fun onPaymentIcPowerResult(powered: Boolean) {
+        val callback = synchronized(icpLock) {
+            val current = pendingIcp
+            pendingIcp = null
+            current
+        }
+        if (callback == null) {
+            logger.debug("onPaymentIcPowerResult: no waiter, powered=$powered")
+            return
+        }
+        logger.debug("onPaymentIcPowerResult: powered=$powered")
+        callback.onResult(powered)
+    }
+
+    /** ·ÅÆúµ±Ç°Ìí¿¨»á»°ÇÒ²»·¢ËÍ½á¹û FSS£¨Î´·¢ËÍ f=62 Ê±£©¡£ */
     @JvmStatic
     fun resetAddCardSession() {
         addCardSessionActive = false

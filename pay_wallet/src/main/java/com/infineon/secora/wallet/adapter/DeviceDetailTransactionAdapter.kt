@@ -3,109 +3,61 @@
 // SPDX-License-Identifier: MIT
 
 /**
- * Description: DeviceDetailTransactionAdapter.kt displays a list of transactions grouped by date headers.
- * It binds transaction details like merchant name, time, and amount with currency symbols.
- **/
+ * Description: DeviceDetailTransactionAdapter.kt displays transaction details
+ * such as merchant name, date, time, type, and amount.
+ */
 package com.infineon.secora.wallet.adapter
 
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
-import com.infineon.secora.wallet.databinding.ItemWalletTransactionHeaderBinding
+import com.infineon.secora.wallet.R
 import com.infineon.secora.wallet.databinding.ItemWalletTransactionSingleRowBinding
 import com.infineon.secora.wallet.models.TransactionItem
-import com.infineon.secora.wallet.models.TransactionListItem
 
 /**
- * RecyclerView adapter used to display device transaction history
- * grouped by date.
+ * RecyclerView adapter used to display device transaction history.
  *
- * This adapter supports multiple view types:
- * 1. Date headers – used to visually separate transactions by day.
- * 2. Transaction items – representing individual token transactions.
+ * Every row is a transaction showing its merchant, type, date, time and amount.
  *
  * It extends [ListAdapter] to efficiently handle list updates
  * using DiffUtil, ensuring smooth UI updates during data refresh.
  */
 class DeviceDetailTransactionAdapter :
-    ListAdapter<TransactionListItem, RecyclerView.ViewHolder>(DiffCallback()) {
-
-    companion object {
-        private const val VIEW_TYPE_HEADER = 0
-        private const val VIEW_TYPE_TRANSACTION = 1
-    }
+    ListAdapter<TransactionItem, DeviceDetailTransactionAdapter.TransactionViewHolder>(DiffCallback()) {
 
     /**
-     * Determines the view type for the given adapter position.
+     * Creates a ViewHolder for an individual transaction row.
      *
-     * @param position Adapter position
-     * @return Integer representing the view type (header or transaction)
-     */
-    override fun getItemViewType(position: Int): Int {
-        return when (getItem(position)) {
-            is TransactionListItem.Header -> VIEW_TYPE_HEADER
-            is TransactionListItem.Transaction -> VIEW_TYPE_TRANSACTION
-        }
-    }
-
-    /**
-     * Creates the appropriate ViewHolder based on the provided view type.
-     *
-     * @param parent The parent ViewGroup
-     * @param viewType The view type returned by [getItemViewType]
-     * @return RecyclerView.ViewHolder for header or transaction item
+     * @param parent The parent ViewGroup.
+     * @param viewType The view type provided by RecyclerView.
+     * @return A ViewHolder for the transaction row.
      */
     override fun onCreateViewHolder(
         parent: ViewGroup,
         viewType: Int
-    ): RecyclerView.ViewHolder {
-        return when (viewType) {
-            VIEW_TYPE_HEADER -> {
-                val binding = ItemWalletTransactionHeaderBinding.inflate(
-                    LayoutInflater.from(parent.context),
-                    parent,
-                    false
-                )
-                HeaderViewHolder(binding)
-            }
-
-            else -> {
-                val binding = ItemWalletTransactionSingleRowBinding.inflate(
-                    LayoutInflater.from(parent.context),
-                    parent,
-                    false
-                )
-                TransactionViewHolder(binding)
-            }
-        }
+    ): TransactionViewHolder {
+        val binding = ItemWalletTransactionSingleRowBinding.inflate(
+            LayoutInflater.from(parent.context),
+            parent,
+            false
+        )
+        return TransactionViewHolder(binding)
     }
 
     /**
-     * Binds data to the corresponding ViewHolder based on item type.
+     * Binds transaction data to the corresponding ViewHolder.
      *
-     * @param holder ViewHolder instance
-     * @param position Adapter position
+     * @param holder The ViewHolder displaying the transaction.
+     * @param position The adapter position.
      */
-    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-        when (val item = getItem(position)) {
-            is TransactionListItem.Header ->
-                (holder as HeaderViewHolder).bind(item.date)
-
-            is TransactionListItem.Transaction ->
-                (holder as TransactionViewHolder).bind(item.data)
-        }
-    }
-
-    /**
-     * ViewHolder responsible for displaying transaction date headers.
-     *
-     * @param binding Inflated header layout view binding
-     */
-    class HeaderViewHolder(val binding: ItemWalletTransactionHeaderBinding) : RecyclerView.ViewHolder(binding.root) {
-        fun bind(date: String) {
-            binding.tvDate.text = date
-        }
+    override fun onBindViewHolder(
+        holder: TransactionViewHolder,
+        position: Int
+    ) {
+        holder.bind(getItem(position))
     }
 
     /**
@@ -123,8 +75,36 @@ class DeviceDetailTransactionAdapter :
          */
         fun bind(transaction: TransactionItem) {
             binding.tvTransactionName.text = transaction.merchantName
-            binding.tvTime.text = transaction.formattedTimeStamp
             binding.tvAmount.text = transaction.formattedAmount
+
+            binding.llStatus.visibility = if (transaction.isTransactionFailed) View.VISIBLE else View.GONE
+
+            val type = formatTransactionType(transaction.transactionType)
+            val hasType = type.isNotEmpty()
+            binding.tvType.text = type
+            binding.tvType.visibility = if (hasType) View.VISIBLE else View.GONE
+            binding.viewTypeDivider.visibility = if (hasType) View.VISIBLE else View.GONE
+            // Without a type the date starts the row, so it must line up with the merchant name.
+            (binding.tvDate.layoutParams as ViewGroup.MarginLayoutParams).marginStart =
+                if (hasType) binding.root.resources.getDimensionPixelSize(R.dimen.dp10) else 0
+            binding.tvDate.text = transaction.formattedDate
+            val time = transaction.formattedTimeStamp
+            val hasTime = time.isNotEmpty()
+            binding.tvTime.text = time
+            binding.tvTime.visibility = if (hasTime) View.VISIBLE else View.GONE
+            binding.viewDateDivider.visibility = if (hasTime) View.VISIBLE else View.GONE
+        }
+
+        /**
+         * Formats the raw transaction type for display, for example "PURCHASE" becomes "Purchase".
+         *
+         * @param type Transaction type received from the server.
+         * @return The type in sentence case, or an empty string if it is blank.
+         */
+        private fun formatTransactionType(type: String): String {
+            return type.trim()
+                .lowercase(java.util.Locale.ENGLISH)
+                .replaceFirstChar { it.titlecase(java.util.Locale.ENGLISH) }
         }
     }
 }

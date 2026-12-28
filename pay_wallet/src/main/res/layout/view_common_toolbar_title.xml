@@ -32,6 +32,24 @@
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent" />
 
+        <!-- HOME TITLE -->
+        <TextView
+            android:id="@+id/toolbar_home_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/dp20"
+            android:ellipsize="end"
+            android:fontFamily="@font/sans3"
+            android:textFontWeight="700"
+            android:singleLine="true"
+            android:text="@string/menu_home"
+            android:textColor="@color/light_black"
+            android:textSize="@dimen/sp18"
+            android:visibility="gone"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
+
         <!-- LEFT ICON CONTAINER -->
         <LinearLayout
             android:id="@+id/toolbar_left_container"
@@ -63,6 +81,20 @@
                 android:contentDescription="@string/profile"
                 android:visibility="gone"
                 app:srcCompat="@drawable/ic_user_avatar" />
+
+            <TextView
+                android:id="@+id/tv_toolbar_edit"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:drawableStart="@drawable/ic_edit_icon"
+                android:drawablePadding="@dimen/dp5"
+                android:paddingEnd="@dimen/dp15"
+                android:text="@string/text_edit"
+                android:textColor="@color/tealGreen"
+                android:textSize="@dimen/sp14"
+                android:textStyle="bold"
+                android:visibility="gone" />
         </LinearLayout>
 
         <!-- CENTER TITLE -->

@@ -26,10 +26,10 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.infineon.secora.wallet.R
 import com.infineon.secora.wallet.adapter.DeviceDetailTransactionAdapter
 import com.infineon.secora.wallet.client.data.models.DeleteScriptBase
-import com.infineon.secora.wallet.client.data.models.GetPendingResponse
+import com.infineon.secora.wallet.client.data.models.FetchPendingTasksResponse
 import com.infineon.secora.wallet.client.data.models.common.TokenTransactionResponse
 import com.infineon.secora.wallet.client.data.models.common.TransactionDetails
-import com.infineon.secora.wallet.client.data.models.common.TransactionHistoryResponse
+import com.infineon.secora.wallet.client.data.models.common.FetchTransactionHistoryResponse
 import com.infineon.secora.wallet.client.util.AppDispatchers
 import com.infineon.secora.wallet.data.local.StorageRepository
 import com.infineon.secora.wallet.data.local.preference.PreferenceKey
@@ -43,17 +43,15 @@ import com.infineon.secora.wallet.firebase.EventBus
 import com.infineon.secora.wallet.logger.ApplicationLogger
 import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
 import com.infineon.secora.wallet.models.TransactionItem
-import com.infineon.secora.wallet.models.TransactionListItem
 import com.infineon.secora.wallet.ui.home.MainActivity
 import com.infineon.secora.wallet.utils.CommonResponse
 import com.infineon.secora.wallet.utils.helper.PendingDeleteTaskResponseHelper
 import com.infineon.secora.wallet.utils.helper.ScriptDataParser
-import com.infineon.secora.wallet.utils.helper.TransactionDataFormatter
 import com.infineon.secora.wallet.utils.constants.BundleKey
 import com.infineon.secora.wallet.utils.constants.Constants.ACTION_FORCE_REFRESH_TXN
 import com.infineon.secora.wallet.utils.constants.Constants.ACTION_TOGGLE
 import com.infineon.secora.wallet.utils.constants.Constants.DELETED_CARD
-import com.infineon.secora.wallet.utils.constants.Constants.PNO_VTS
+import com.infineon.secora.wallet.utils.constants.Constants.PNO_MDES
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -66,10 +64,11 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
     private lateinit var binding: FragmentWalletTransactionBinding
     private lateinit var activityRef: MainActivity
     private var seId: String? = null
-    private var paymentAppInstanceId: String? = null
+    private var wearableAppInstanceId: String? = null
     private var transactionAdapter: DeviceDetailTransactionAdapter? = null
     private var isCardDeleted = false
     private var isFetchingTransactions = false
+    private val pendingDefaultCheckByToken = mutableMapOf<String, Pair<Boolean, Int>>()
 
     /**
      * Handles refresh events received from EventBus.
@@ -101,6 +100,15 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
         }
     }
 
+    /**
+     * Inflates the transaction screen, sets up the transaction list and pull-to-refresh (which reloads the history
+     * unless a fetch is already running), and loads the stored SE id and wearable app instance id.
+     *
+     * @param inflater The layout inflater used to inflate views in this fragment.
+     * @param container The parent view that the fragment's UI should attach to.
+     * @param savedInstanceState The saved instance state, if available.
+     * @return The root view of the inflated layout.
+     */
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?
     ): View {
@@ -121,7 +129,7 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
         }
 
         seId = StorageRepository.readString(PreferenceKey.DEVICE_SE_ID)
-        paymentAppInstanceId = StorageRepository.readString(PreferenceKey.PAYMENT_APP_INSTANCE_ID)
+        wearableAppInstanceId = StorageRepository.readString(PreferenceKey.PAYMENT_APP_INSTANCE_ID)
 
         return binding.root
     }
@@ -163,6 +171,11 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
         }
     }
 
+    /**
+     * Tells whether the fragment is attached, has a view and is at least in the started state.
+     *
+     * @return true if the fragment is visible to the user.
+     */
     private fun isFragmentVisibleToUser(): Boolean {
         return isAdded && view != null && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
     }
@@ -189,7 +202,7 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
 
             val sdkResult = WalletRepository.fetchTransactionHistory(
                 context = activityRef.applicationContext,
-                paymentAppInstanceId = paymentId,
+                wearableAppInstanceId = paymentId,
                 digitizationReferenceNumber = digitizationRef, pnoType
             )
             isFetchingTransactions = false
@@ -200,9 +213,9 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
                 if (sdkResult.isSuccess) {
                     if (!isFragmentVisibleToUser()) return@launch
                     hideLoader()
-                    sdkResult.response?.let { transactionHistoryResponse ->
+                    sdkResult.response?.let { fetchTransactionHistoryResponse ->
                         handleSuccessResponse(
-                            transactionHistoryResponse,
+                            fetchTransactionHistoryResponse,
                             digitizationRef
                         )
                     }
@@ -222,7 +235,7 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
      * @param digitizationRef  The digitization reference number to validate transactions.
      */
     private suspend fun handleSuccessResponse(
-        response: TransactionHistoryResponse, digitizationRef: String?
+        response: FetchTransactionHistoryResponse, digitizationRef: String?
     ) {
         val isMatched = checkDigitizationReferenceNumberMatched(response, digitizationRef)
         if (!isMatched) {
@@ -247,37 +260,38 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
 
 
     /**
-     * Extracts and filters transactions based on card type (Visa/VTS vs MDES).
+     * Extracts and filters transactions based on card type (MDES vs everything else).
      *
      * @param response         The transaction history response from SDK.
      * @param digitizationRef  The digitization reference number to filter transactions.
-     * @return A grouped list of transactions by date.
+     * @return Transactions for the card, newest first.
      */
     private fun extractTransactions(
-        response: TransactionHistoryResponse, digitizationRef: String?
-    ): List<TransactionListItem> {
+        response: FetchTransactionHistoryResponse, digitizationRef: String?
+    ): List<TransactionItem> {
 
-        val filteredList = if (isVisaTransactionHistory()) {
-            response.transactionDetails.filter { it.digitizationReferenceNumber == digitizationRef }
-                .let { convertTransactionDetailsToTransactionItem(it) }
-        } else {
+        val filteredList = if (isMdesTransactionHistory()) {
             response.tokenTransactions.filter { it.digitizationReferenceNumber == digitizationRef }
                 .let { convertTokenTransactionResponseToTransactionItem(it) }
+        } else {
+            response.transactionDetails.filter { it.digitizationReferenceNumber == digitizationRef }
+                .let { convertTransactionDetailsToTransactionItem(it) }
         }
 
-        return groupTransactionsByDate(filteredList)
+        return filteredList.sortedByDescending { it.timeStamp }
     }
 
     /**
-     * Displays the grouped transaction list in RecyclerView.
+     * Displays the transaction list in RecyclerView.
      *
-     * @param groupedList List of grouped transaction items.
+     * @param transactions List of transaction items.
      */
-    private fun showTransactionList(groupedList: List<TransactionListItem>) {
+    private fun showTransactionList(transactions: List<TransactionItem>) {
         binding.rvTransactionList.post {
-            transactionAdapter?.submitList(groupedList)
+            transactionAdapter?.submitList(transactions)
             binding.rvTransactionList.visibility = View.VISIBLE
             binding.txtNoHistory.visibility = View.GONE
+            binding.tvRefreshTxn.visibility = View.GONE
         }
     }
 
@@ -312,30 +326,31 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
     /**
      * Checking whether the provided digitizationReferenceNumber exists in the transaction history.
      *
-     * For Visa/VTS, the match is checked inside `transactionDetails`. For MDES, the match is checked
-     * inside `tokenTransactions`.
+     * MDES responses populate `tokenTransactions`; every other network (VTS, RuPay, ...) populates
+     * `transactionDetails` instead, so MDES is the one explicit case and everything else defaults
+     * to `transactionDetails`.
      *
      * @param response The transaction history response containing card-specific data.
      * @param digitizationReferenceNumber The reference number to match.
      * @return True if the reference number is found, otherwise false.
      */
     private fun checkDigitizationReferenceNumberMatched(
-        response: TransactionHistoryResponse,
+        response: FetchTransactionHistoryResponse,
         digitizationReferenceNumber: String?
     ): Boolean {
-        return if (isVisaTransactionHistory()) {
-            response.transactionDetails.any { it.digitizationReferenceNumber == digitizationReferenceNumber }
-        } else {
+        return if (isMdesTransactionHistory()) {
             response.tokenTransactions.any { it.digitizationReferenceNumber == digitizationReferenceNumber }
+        } else {
+            response.transactionDetails.any { it.digitizationReferenceNumber == digitizationReferenceNumber }
         }
     }
 
     /**
-     * Returns whether transaction history should be read from Visa/VTS [TransactionDetails].
+     * Returns whether transaction history should be read from MDES [TokenTransactionResponse].
      *
-     * @return True when the current card uses the VTS payment network.
+     * @return True when the current card uses the MDES payment network.
      */
-    private fun isVisaTransactionHistory(): Boolean = pnoType == PNO_VTS
+    private fun isMdesTransactionHistory(): Boolean = pnoType == PNO_MDES
 
     /**
      * Displays the empty state when there are no transactions.
@@ -344,24 +359,7 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
     private fun showEmptyState() {
         binding.rvTransactionList.visibility = View.GONE
         binding.txtNoHistory.visibility = View.VISIBLE
-    }
-
-    /**
-     * Groups a list of TransactionItem by transaction date.
-     * Adds a header item for each date and orders transactions in descending timestamp.
-     *
-     * @param transactions List of transactions to group.
-     * @return A list of TransactionListItem containing headers and transactions.
-     */
-    private fun groupTransactionsByDate(transactions: List<TransactionItem>): List<TransactionListItem> {
-        return transactions.sortedByDescending { it.timeStamp }
-            .groupBy { TransactionDataFormatter.convertDate(it.timeStamp) }.flatMap { (date, list) ->
-                listOf(TransactionListItem.Header(date)) + list.map {
-                    TransactionListItem.Transaction(
-                        it
-                    )
-                }
-            }
+        binding.tvRefreshTxn.visibility = View.VISIBLE
     }
 
     /**
@@ -373,10 +371,13 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
     private fun convertTransactionDetailsToTransactionItem(transactionDetails: List<TransactionDetails>): List<TransactionItem> {
         return transactionDetails.map { details ->
             TransactionItem(
-                merchantName = details.merchantName.toString(),
-                timeStamp = details.transactionDate.toString(),
-                amount = details.amount.toString(),
-                currencyCode = details.currencyCode.toString()
+                merchantName = details.merchantName.orEmpty(),
+                timeStamp = details.transactionDate.orEmpty(),
+                amount = details.amount.orEmpty(),
+                currencyCode = details.currencyCode.orEmpty(),
+                transactionType = details.transactionType.orEmpty(),
+                transactionStatus = details.transactionStatus,
+                pnoType = this@TransactionFragment.pnoType
             )
         }
     }
@@ -390,10 +391,13 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
     private fun convertTokenTransactionResponseToTransactionItem(transactionDetails: List<TokenTransactionResponse>): List<TransactionItem> {
         return transactionDetails.map { details ->
             TransactionItem(
-                merchantName = details.merchantName.toString(),
-                timeStamp = details.transactionTimeStamp.toString(),
-                amount = details.amount.toString(),
-                currencyCode = details.currencyCode.toString()
+                merchantName = details.merchantName.orEmpty(),
+                timeStamp = details.transactionTimeStamp.orEmpty(),
+                amount = details.amount.orEmpty(),
+                currencyCode = details.currencyCode.orEmpty(),
+                transactionType = details.transactionType.orEmpty(),
+                transactionStatus = details.authorizationStatus,
+                pnoType = this@TransactionFragment.pnoType
             )
         }
     }
@@ -412,20 +416,36 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
         pnoType: String
     ) {
         activity.showLoading(true, activity.getString(R.string.text_please_wait))
-        fetchSequenceNumberFromDevice(
-            onRetrieved = { currentSequenceCounter ->
-                logger.debug("currentSequenceCounter : $currentSequenceCounter")
-                handleGetPendingTaskFlow(activity, tokenRefNumber, paymentId, pnoType, currentSequenceCounter)
+        lifecycleScope.launch {
+            val pid = paymentId.trim()
+            val cardCountBeforeDelete = if (pid.isNotEmpty() && isAdded) {
+                StorageRepository.getUiCardListFromLocalDb(requireContext(), pid).size
+            } else 0
+            val wasDefault =
+                CardListFragment.onDefaultCardDeleted(tokenRefNumber, cardCountBeforeDelete)
+            pendingDefaultCheckByToken[tokenRefNumber] = wasDefault to cardCountBeforeDelete
+        }
+        runWhenDeviceReady(
+            onReady = {
+                handleFetchPendingTasksFlow(activity, tokenRefNumber, paymentId, pnoType)
             },
             onFailed = { })
     }
 
-    private fun handleGetPendingTaskFlow(
+    /**
+     * Requests the pending delete task for a card from the wallet backend and passes a successful response to
+     * [handleSuccessPendingResponse]. A failed request hides the loader and shows the error.
+     *
+     * @param activity Host activity used for the loader and dialogs.
+     * @param tokenRefNumber Digitization reference number of the card.
+     * @param paymentId Payment ID of the card.
+     * @param pnoType Payment network operator type of the card.
+     */
+    private fun handleFetchPendingTasksFlow(
         activity: MainActivity,
         tokenRefNumber: String,
         paymentId: String,
-        pnoType: String,
-        currentSequenceCounter: String
+        pnoType: String
     ) {
 
         // Capture safe references
@@ -437,16 +457,15 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
                 tokenRefNumber.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
             logger.debug("TransactionFragment : Calling Pending Task :")
 
-            val sdkResult = WalletRepository.getPendingTask(
+            val sdkResult = WalletRepository.fetchPendingTasks(
                 context = safeContext,
                 seId = seId.toString(),
-                digitizationReferenceNumber = safeDigitizeRef.toString(),
-                currentSequenceCounter = currentSequenceCounter
+                digitizationReferenceNumber = safeDigitizeRef.toString()
             )
             if (sdkResult.isSuccess) {
-                sdkResult.response?.let { getPendingResponse ->
+                sdkResult.response?.let { fetchPendingTasksResponse ->
                     handleSuccessPendingResponse(
-                        getPendingResponse,
+                        fetchPendingTasksResponse,
                         safeActivity,
                         tokenRefNumber,
                         paymentId,
@@ -465,7 +484,7 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
     /**
      * Handles the success response for a pending transaction request.
      *
-     * This method verifies the [GetPendingResponse.statusMessage]. If the response indicates
+     * This method verifies the [FetchPendingTasksResponse.statusMessage]. If the response indicates
      * a successful status, it retrieves the delete script list and triggers execution with
      * retry logic using [executeDeleteScriptWithRetry].
      *
@@ -478,7 +497,7 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
      * @param pnoType The type of PNO (Payment Network Operator) associated with the transaction.
      */
     private fun handleSuccessPendingResponse(
-        response: GetPendingResponse,
+        response: FetchPendingTasksResponse,
         activity: MainActivity,
         tokenRefNumber: String,
         paymentId: String,
@@ -511,7 +530,7 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
     }
 
     private data class TxnPendingDeleteFlowParams(
-        val response: GetPendingResponse,
+        val response: FetchPendingTasksResponse,
         val activity: MainActivity,
         val tokenRefNumber: String,
         val paymentId: String,
@@ -523,7 +542,7 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
      * Executes delete scripts from [response] sequentially, with one BLE retry per script.
      */
     private fun executeDeleteScriptWithRetry(
-        response: GetPendingResponse,
+        response: FetchPendingTasksResponse,
         activity: MainActivity,
         tokenRefNumber: String,
         paymentId: String,
@@ -534,7 +553,7 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
         val deleteList = response.deleteScriptList
         val total = deleteList.size
         if (deleteList.isEmpty() || scriptIndex >= total) {
-            finishTxnPendingDeleteScriptsOnMain(activity)
+            finishTxnPendingDeleteScriptsOnMain(activity, tokenRefNumber)
             return
         }
 
@@ -560,39 +579,70 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
             }
         })
 
-        scriptHandler.deleteScript(jsonBytes).thenAccept { success ->
-            if (!isAdded) return@thenAccept
+        val flowParams = TxnPendingDeleteFlowParams(
+            response,
+            activity,
+            tokenRefNumber,
+            paymentId,
+            pnoType,
+            attemptIndex
+        )
+        scriptHandler.deleteScriptOnTarget(seId, jsonBytes).whenComplete { success, throwable ->
+            if (!isAdded) return@whenComplete
+            if (throwable != null) {
+                logger.debug("Txn delete script failed: ${throwable.javaClass.simpleName}")
+            }
+            // A failed or skipped delete (wrong wearable, timeout) goes through the same retry and failure path.
             processTxnDeleteScriptThenAcceptResult(
-                success,
+                throwable == null && success == true,
                 deleteList,
                 scriptIndex,
                 total,
-                TxnPendingDeleteFlowParams(
-                    response,
-                    activity,
-                    tokenRefNumber,
-                    paymentId,
-                    pnoType,
-                    attemptIndex
-                )
+                flowParams
             )
         }
     }
 
-    private fun finishTxnPendingDeleteScriptsOnMain(activity: MainActivity) {
+    /**
+     * Shows the card-deleted message dialog on the UI thread once all pending delete scripts have finished. The
+     * message depends on whether the deleted card was the default card.
+     *
+     * @param activity Host activity used for the loader and dialog.
+     * @param tokenRefNumber Digitization reference number of the card that was deleted.
+     */
+    private fun finishTxnPendingDeleteScriptsOnMain(
+        activity: MainActivity,
+        tokenRefNumber: String
+    ) {
         activity.runOnUiThread {
             if (!isAdded) return@runOnUiThread
+            val (wasDefault, cardCountBeforeDelete) = pendingDefaultCheckByToken.remove(
+                tokenRefNumber
+            ) ?: (false to 0)
+            val message = getCardDeletedMessage(wasDefault, cardCountBeforeDelete)
             activity.showLoading(true, "")
             deleteDialog(
                 activity,
-                getString(R.string.text_card_deleted_successfully)
+                message
             )
         }
     }
 
+    /**
+     * Handles a delete script whose data could not be decoded. The script is retried once, and if that also fails a
+     * dialog says that the memory must be cleared.
+     *
+     * @param activity Host activity used for the dialog.
+     * @param response The pending-task response holding the delete scripts.
+     * @param tokenRefNumber Digitization reference number of the card.
+     * @param paymentId Payment ID of the card.
+     * @param pnoType Payment network operator type of the card.
+     * @param scriptIndex Index of the script that could not be decoded.
+     * @param attemptIndex Zero-based attempt number for that script.
+     */
     private fun handleTxnInvalidDeleteScriptJson(
         activity: MainActivity,
-        response: GetPendingResponse,
+        response: FetchPendingTasksResponse,
         tokenRefNumber: String,
         paymentId: String,
         pnoType: String,
@@ -615,6 +665,17 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
         }
     }
 
+    /**
+     * Handles the result of running one delete script. On success the script is acknowledged and the next script is
+     * run, or the card-deleted dialog is shown after the last one. On failure the script is retried once and then a
+     * dialog says that the memory must be cleared.
+     *
+     * @param success true if the script ran successfully.
+     * @param deleteList The delete scripts of the pending task.
+     * @param scriptIndex Index of the script that was just run.
+     * @param total Total number of delete scripts.
+     * @param flow Parameters of the pending delete flow, including the response, activity and attempt index.
+     */
     private fun processTxnDeleteScriptThenAcceptResult(
         success: Boolean,
         deleteList: List<DeleteScriptBase>,
@@ -645,10 +706,15 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
                     )
                     return@runOnUiThread
                 }
+                val (wasDefault, cardCountBeforeDelete) = pendingDefaultCheckByToken.remove(
+                    tokenRefNumber
+                ) ?: (false to 0)
+                val message = getCardDeletedMessage(wasDefault, cardCountBeforeDelete)
                 activity.showLoading(true, "")
                 deleteDialog(
                     activity,
-                    getString(R.string.text_card_deleted_successfully)
+                    message,
+                    navigateBackOnOk = true
                 )
                 return@runOnUiThread
             }
@@ -665,6 +731,40 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
         }
     }
 
+    /**
+     * Returns the appropriate card deletion message based on the default card status and card count.
+     * @param wasDefault Indicates whether the deleted card was the default card.
+     * @param cardCountBeforeDelete Number of cards present before deletion.
+     * @return The localized card deletion success message.
+     */
+    private fun getCardDeletedMessage(
+        wasDefault: Boolean,
+        cardCountBeforeDelete: Int
+    ): String {
+        if (!wasDefault) {
+            return getString(R.string.text_card_deleted_successfully)
+        }
+
+        return when {
+            cardCountBeforeDelete == 2 ->
+                getString(R.string.text_card_deleted_default_two_cards)
+
+            cardCountBeforeDelete > 2 ->
+                getString(R.string.text_card_deleted_default_three_cards)
+
+            else ->
+                getString(R.string.text_card_deleted_successfully)
+        }
+    }
+
+    /**
+     * Acknowledges one executed delete script to the wallet backend. Nothing is sent if the script has no script ID.
+     *
+     * @param script The delete script that was executed.
+     * @param activity Host activity used for the loader.
+     * @param seId The Secure Element ID of the device.
+     * @param tokenRefNumber Digitization reference number used when the script does not carry its own.
+     */
     private fun acknowledgeSinglePendingDeleteScript(
         script: DeleteScriptBase,
         activity: MainActivity,
@@ -683,11 +783,11 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
      *
      * Handles double Base64 decoding if required.
      *
-     * @param response GetPendingResponse containing delete script.
-     * @param scriptIndex Index into [GetPendingResponse.deleteScriptList].
+     * @param response FetchPendingTasksResponse containing delete script.
+     * @param scriptIndex Index into [FetchPendingTasksResponse.deleteScriptList].
      * @return Decoded JSON bytes or null if extraction fails.
      */
-    private fun extractJsonBytes(response: GetPendingResponse, scriptIndex: Int): ByteArray? {
+    private fun extractJsonBytes(response: FetchPendingTasksResponse, scriptIndex: Int): ByteArray? {
         return try {
             val scriptData = response.deleteScriptList.getOrNull(scriptIndex)?.scriptData ?: return null
             ScriptDataParser.decodeToJsonBytes(scriptData)
@@ -702,8 +802,9 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
      *
      * @param context Context for dialog creation.
      * @param message Message to display in the dialog.
+     * @param navigateBackOnOk True when the card was deleted, so OK also leaves the card detail screen.
      */
-    fun deleteDialog(context: Context, message: String?) {
+    fun deleteDialog(context: Context, message: String?, navigateBackOnOk: Boolean = false) {
         (context as? Activity)?.runOnUiThread {
             val dialogViewBinding = DialogCommonMessageBinding.inflate(layoutInflater)
             val alertDialog = Dialog(context)
@@ -713,12 +814,15 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
 
             dialogViewBinding.txtMessage.text = message
             dialogViewBinding.txtCancel.visibility = View.GONE
+            dialogViewBinding.view.visibility = View.GONE
             dialogViewBinding.txtOK.setOnClickListener {
                 alertDialog.dismiss()
-                if (message.equals(getString(R.string.text_card_deleted_successfully)) && (context is FragmentActivity)) {
+                if (navigateBackOnOk && context is FragmentActivity) {
                     val navController =
                         (context.supportFragmentManager.primaryNavigationFragment?.findNavController())
-                    navController?.popBackStack()
+                    if (navController?.currentDestination?.id == R.id.detailFragment) {
+                        navController.popBackStack()
+                    }
 
                 }
             }
@@ -743,8 +847,8 @@ class TransactionFragment(val pnoType: String) : BaseFragment() {
             val sdkResult = WalletRepository.acknowledgePendingTask(
                 context = activity,
                 seId = seId,
-                scriptId = scriptId,
-                digitizeRef = digitizeRef
+                scriptId = scriptId.toLong(),
+                digitizationReferenceNumber = digitizeRef
             )
             activity.showLoading(false, "")
             if (!sdkResult.isSuccess) {

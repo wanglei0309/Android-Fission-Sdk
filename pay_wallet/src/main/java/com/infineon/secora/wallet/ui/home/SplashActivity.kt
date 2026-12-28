@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 /**
- * Description: SplashActivity.kt displays the app’s splash screen with a zoom-in animation in fullscreen mode,
+ * Description: SplashActivity.kt displays the app��s splash screen with a zoom-in animation in fullscreen mode,
  * then navigates to MainActivity
  **/
 package com.infineon.secora.wallet.ui.home
@@ -295,9 +295,10 @@ class SplashActivity : AppCompatActivity() {
             return
         }
 
-        // 宿主 Fission demo 集成：无 google-services.json，跳过 FCM 拉取直接进入主流程
+        // ���� Fission demo ���ɣ��� google-services.json������ FCM ��ȡֱ�ӽ���������
         if (intent?.getBooleanExtra(PayExternalLaunch.EXTRA_PRECONNECTED, false) == true) {
-            logger.debug(":: SplashScreen Host preconnected flow, skip FCM")
+            logger.debug(":: SplashScreen Host preconnected flow, prefetch FCM in background")
+            
             val mainIntent = Intent(this, MainActivity::class.java)
             PayExternalLaunch.copyLaunchExtras(getIntent(), mainIntent)
             navigateToMainScreen(mainIntent)
@@ -414,7 +415,7 @@ class SplashActivity : AppCompatActivity() {
 
     /**
      * Shows a generic error dialog with OK that only dismisses (no navigation to settings).
-     * Used for non–network-related Firebase config failures.
+     * Used for non�Cnetwork-related Firebase config failures.
      */
     private fun showErrorDialog(message: String) {
         errorDialog?.takeIf { it.isShowing }?.dismiss()

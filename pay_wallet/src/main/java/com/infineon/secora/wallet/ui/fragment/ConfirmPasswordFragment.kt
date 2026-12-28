@@ -9,8 +9,6 @@
 package com.infineon.secora.wallet.ui.fragment
 
 import android.os.Bundle
-import android.text.method.HideReturnsTransformationMethod
-import android.text.method.PasswordTransformationMethod
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -21,6 +19,7 @@ import com.infineon.secora.wallet.oidc.CognitoSignInFlowCoordinator
 import com.infineon.secora.wallet.oidc.OIDCFLowHelper.validateInput
 import com.infineon.secora.wallet.ui.home.MainActivity
 import com.infineon.secora.wallet.utils.constants.BundleKey
+import com.infineon.secora.wallet.utils.helper.PasswordVisibilityHelper
 
 class ConfirmPasswordFragment : BaseFragment() {
     private lateinit var binding: FragmentConfirmResetPasswordBinding
@@ -65,6 +64,10 @@ class ConfirmPasswordFragment : BaseFragment() {
         activity.binding.toolbar.profileIcon.visibility = View.GONE
     }
 
+    /**
+     * Sets up the click listeners of the screen. The eye icons toggle password visibility, and the confirm button
+     * validates the two passwords and starts the password reset.
+     */
     private fun initListeners() {
 
         binding.ivResetToggleEye.setOnClickListener {
@@ -98,22 +101,7 @@ class ConfirmPasswordFragment : BaseFragment() {
      * the visibility icon while preserving the cursor position.
      */
     private fun handleResetPasswordVisibilityToggle() {
-        isPasswordVisible = !isPasswordVisible
-
-        if (isPasswordVisible) {
-            binding.etNewPassword.transformationMethod =
-                HideReturnsTransformationMethod.getInstance()
-            binding.ivResetToggleEye.setImageResource(R.drawable.eye_open)
-        } else {
-            binding.etNewPassword.transformationMethod =
-                PasswordTransformationMethod.getInstance()
-            binding.ivResetToggleEye.setImageResource(R.drawable.eye_slash)
-        }
-
-        // Keep cursor at end
-        binding.etNewPassword.setSelection(
-            binding.etNewPassword.text?.length ?: 0
-        )
+        PasswordVisibilityHelper.toggle(binding.etNewPassword, binding.ivResetToggleEye)
     }
 
     /**
@@ -121,22 +109,7 @@ class ConfirmPasswordFragment : BaseFragment() {
      * the visibility icon while preserving the cursor position.
      */
     private fun handleRepeatResetPasswordVisibilityToggle() {
-        isPasswordVisible = !isPasswordVisible
-
-        if (isPasswordVisible) {
-            binding.etRepeatNewPassword.transformationMethod =
-                HideReturnsTransformationMethod.getInstance()
-            binding.ivRepeatResetToggleEye.setImageResource(R.drawable.eye_open)
-        } else {
-            binding.etRepeatNewPassword.transformationMethod =
-                PasswordTransformationMethod.getInstance()
-            binding.ivRepeatResetToggleEye.setImageResource(R.drawable.eye_slash)
-        }
-
-        // Keep cursor at end
-        binding.etRepeatNewPassword.setSelection(
-            binding.etRepeatNewPassword.text?.length ?: 0
-        )
+        PasswordVisibilityHelper.toggle(binding.etRepeatNewPassword, binding.ivRepeatResetToggleEye)
     }
 
     /**

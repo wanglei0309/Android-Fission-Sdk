@@ -9,12 +9,13 @@ package com.infineon.secora.wallet.domain.walletsdk
 
 import com.infineon.secora.wallet.MyApplication
 import com.infineon.secora.wallet.R
-import com.infineon.secora.wallet.client.data.models.common.DigitizeResponseBody
-import com.infineon.secora.wallet.client.data.models.common.UserResponseBody
-import com.infineon.secora.wallet.client.data.models.prepse.PrepSeResponseBody
+import com.infineon.secora.wallet.client.data.models.common.DigitizeCardResponse
+import com.infineon.secora.wallet.client.data.models.common.UserLoginResponse
+import com.infineon.secora.wallet.client.data.models.prepse.PrepareSecureElementResponse
 import com.infineon.secora.wallet.data.local.StorageRepository
 import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import com.infineon.secora.wallet.utils.constants.Constants.PNO_MDES
+import com.infineon.secora.wallet.utils.constants.Constants.PNO_RUPAY
 import com.infineon.secora.wallet.utils.constants.Constants.PNO_VTS
 import com.infineon.secora.wallet.utils.constants.Constants.SUCCESS
 import com.infineon.secora.wallet.utils.StringUtils.isEmptyString
@@ -69,27 +70,28 @@ object RepositoryHelper {
      * to the caller.
      *
      * @param errorMessage A message describing the error state.
+     * @param errorNumber Error number reported with the message, or null.
      * @param T The expected type of the response payload (unused in error case).
      *
      * @return A [WalletSdkResult] instance representing a failure state
      * with a non-empty error message.
      */
-    fun <T : Any> getErrorResponse(errorMessage: String): WalletSdkResult<T> {
+    fun <T : Any> getErrorResponse(errorMessage: String, errorNumber: Int? = null): WalletSdkResult<T> {
         val errorMsg = if (isEmptyString(errorMessage)) {
             MyApplication.appContext.getString(R.string.something_went_wrong)
         } else {
             errorMessage
         }
 
-        return WalletSdkResult(isLoading = false, isSuccess = false, errorMessage = errorMsg)
+        return WalletSdkResult(isLoading = false, isSuccess = false, errorMessage = errorMsg, errorNumber = errorNumber)
     }
 
     /**
      * Stores user data retrieved from the Google login response into shared preferences.
      *
-     * @param response The [UserResponseBody] containing user details.
+     * @param response The [UserLoginResponse] containing user details.
      */
-    fun storeGoogleUserData(email: String, response: UserResponseBody) {
+    fun storeGoogleUserData(email: String, response: UserLoginResponse) {
         if (SUCCESS != response.statusMessage) {
             return
         }
@@ -123,9 +125,9 @@ object RepositoryHelper {
     /**
      * Saves required Prep SE response to local preference storage.
      *
-     * @param response The [PrepSeResponseBody].
+     * @param response The [PrepareSecureElementResponse].
      */
-    fun storePrepSeData(response: PrepSeResponseBody) {
+    fun storePrepSeData(response: PrepareSecureElementResponse) {
         StorageRepository.saveString(
             PreferenceKey.DIGI_REFERENCE_NUMBER_CANCEL,
             response.digitizationReferenceNumber.toString()
@@ -140,6 +142,7 @@ object RepositoryHelper {
             val cardType = when (response.pnoType) {
                 PNO_MDES -> MyApplication.appContext.getString(R.string.master_card_)
                 PNO_VTS -> MyApplication.appContext.getString(R.string.visa)
+                PNO_RUPAY -> MyApplication.appContext.getString(R.string.rupay)
                 else -> ""
             }
             StorageRepository.saveString(
@@ -157,18 +160,18 @@ object RepositoryHelper {
     }
 
     /**
-     * Stores required response [DigitizeResponseBody] parameter in success case.
+     * Stores required response [DigitizeCardResponse] parameter in success case.
      * Saves the available step-up authentication methods (like OTP or biometric) into the local database for later use.
      * Saves the card decision (APPROVED / REQUIRES_VERIFICATION / REJECTED) in shared preferences for persistent storage.
      */
-    fun storeDigitizeResponseData(digitizeResponse: DigitizeResponseBody) {
-        if (SUCCESS != digitizeResponse.statusMessage) {
+    fun storeDigitizeServerResponseData(digitizeServerResponse: DigitizeCardResponse) {
+        if (SUCCESS != digitizeServerResponse.statusMessage) {
             return
         }
 
         CoroutineScope(Dispatchers.IO).launch {
-            StorageRepository.saveString(PreferenceKey.CARD_DECISION, digitizeResponse.decision.toString())
-            digitizeResponse.panUniqueReference?.trim()?.takeIf { it.isNotEmpty() }?.let { panUniqueReference ->
+            StorageRepository.saveString(PreferenceKey.CARD_DECISION, digitizeServerResponse.decision.toString())
+            digitizeServerResponse.panUniqueReference?.trim()?.takeIf { it.isNotEmpty() }?.let { panUniqueReference ->
                 StorageRepository.saveString(PreferenceKey.PAN_UNIQUE_REFERENCE, panUniqueReference)
             }
         }

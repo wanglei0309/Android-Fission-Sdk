@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SPDX-FileCopyrightText: 2025 Infineon Technologies AG
+  SPDX-License-Identifier: MIT
+
+  Description: square_primary_background.xml defines a rectangular shape
+  drawable with a primary color fill and square (non-rounded) corners. Used as
+  the background of the devices bottom-bar buttons.
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/colorPrimaryFxd"/> <!-- Background color -->
+    <corners android:radius="0dp"/>
+</shape>

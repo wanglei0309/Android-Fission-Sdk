@@ -11,10 +11,10 @@
 
 | 类别 | 说明 |
 | --- | --- |
-| **分层打包** | `scripts/package-payment-sdk.ps1` → `exports/payment-sdk-2.4.7/`（`layered/` + `fission/`） |
+| **分层交付** | 客户 Demo 仓库 `sdk/payment-sdk-2.4.7/`（`layered/` + `fission/`，仅二进制） |
 | **接入指引** | [docs/PAYMENT_SDK_LAYERED_INTEGRATION_ZH.md](./docs/PAYMENT_SDK_LAYERED_INTEGRATION_ZH.md) · [EN](./docs/PAYMENT_SDK_LAYERED_INTEGRATION_EN.md) |
 | **英飞凌二进制** | Wallet / NFC 沿用 `pay_wallet/libs` 中 **2.4.7** AAR；Wearable / BLE 由仓库源码编译 |
-| **应用层 V1.4** | `PIN:4`、弱 PIN、`0701.freeze`、恢复出厂清 PIN（见 `支付卡片应用层协议.md`） |
+| **应用层 V1.4** | `PIN:4`、弱 PIN、`0701.freeze`、恢复出厂清 PIN（协议文档另行交付，不在 Demo 仓） |
 
 ### 兼容性
 

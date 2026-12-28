@@ -9,25 +9,21 @@
 package com.infineon.secora.wallet.adapter
 
 import androidx.recyclerview.widget.DiffUtil
-import com.infineon.secora.wallet.models.TransactionListItem
+import com.infineon.secora.wallet.models.TransactionItem
 
 /**
  * DiffUtil callback for calculating differences between items in the
  * transaction list RecyclerView.
  *
- * This callback supports multiple view types represented by the sealed class
- * [TransactionListItem], such as headers and transaction items.
- *
  * Comparison strategy:
- * - Header items are identified uniquely by their date.
- * - Transaction items are identified using a combination of
+ * - Transactions are identified using a combination of
  *   transaction timestamp and transaction amount.
- * - Items of different types are always treated as different.
+ * - Contents are compared using the data class equality of [TransactionItem].
  *
  * Using DiffUtil allows the RecyclerView to efficiently update only the
  * changed items instead of redrawing the entire list.
  */
-class DiffCallback : DiffUtil.ItemCallback<TransactionListItem>() {
+class DiffCallback : DiffUtil.ItemCallback<TransactionItem>() {
 
     /**
      * Determines whether two items represent the same logical entity.
@@ -40,20 +36,9 @@ class DiffCallback : DiffUtil.ItemCallback<TransactionListItem>() {
      * @return true if both items represent the same entity, false otherwise.
      */
     override fun areItemsTheSame(
-        oldItem: TransactionListItem,
-        newItem: TransactionListItem
-    ): Boolean {
-        return when (oldItem) {
-            is TransactionListItem.Header if newItem is TransactionListItem.Header ->
-                oldItem.date == newItem.date
-
-            is TransactionListItem.Transaction if newItem is TransactionListItem.Transaction ->
-                oldItem.data.timeStamp == newItem.data.timeStamp &&
-                    oldItem.data.amount == newItem.data.amount
-
-            else -> false
-        }
-    }
+        oldItem: TransactionItem,
+        newItem: TransactionItem
+    ): Boolean = oldItem.timeStamp == newItem.timeStamp && oldItem.amount == newItem.amount
 
     /**
      * Determines whether the contents of two items are exactly the same.
@@ -67,7 +52,7 @@ class DiffCallback : DiffUtil.ItemCallback<TransactionListItem>() {
      * @return true if the contents are identical, false otherwise.
      */
     override fun areContentsTheSame(
-        oldItem: TransactionListItem,
-        newItem: TransactionListItem
+        oldItem: TransactionItem,
+        newItem: TransactionItem
     ): Boolean = oldItem == newItem
 }

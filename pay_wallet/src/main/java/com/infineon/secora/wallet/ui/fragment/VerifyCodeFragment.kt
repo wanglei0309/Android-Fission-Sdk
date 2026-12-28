@@ -81,6 +81,11 @@ class VerifyCodeFragment : BaseFragment() {
 
     }
 
+    /**
+     * Sets up the click listeners of the screen. The confirm button checks the entered code and either moves on to
+     * the confirm-password screen (forgot password flow) or confirms the user with Cognito. The resend text requests
+     * a new code.
+     */
     private fun initListeners() {
 
         binding.btnConfirm.setOnClickListener {
@@ -217,7 +222,6 @@ class VerifyCodeFragment : BaseFragment() {
             userName, {
                 activity.runOnUiThread {
                     startTimer()
-                    updateVerificationCodeButtonState(false)
                     activity.showLoading(false, "")
                     statusDialog(requireActivity(), getString(R.string.verification_code_sent_popup_text))
                 }
@@ -230,13 +234,10 @@ class VerifyCodeFragment : BaseFragment() {
             })
     }
 
-    private fun updateVerificationCodeButtonState(state : Boolean) {
-        binding.tvResendVerificationCode.isEnabled = state
-    }
-
+    /**
+     * Starts the countdown timer that controls when the verification code can be requested again.
+     */
     private fun startTimer() {
-        prepareOtp(binding.tvTimer, true, onTimeOut = {
-            updateVerificationCodeButtonState(true)
-        })
+        prepareOtp(binding.tvTimer, true, binding.tvResendVerificationCode)
     }
 }

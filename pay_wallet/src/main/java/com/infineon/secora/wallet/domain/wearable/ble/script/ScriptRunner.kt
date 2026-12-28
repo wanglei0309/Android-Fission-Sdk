@@ -15,10 +15,8 @@ import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicat
 import com.infineon.secora.wearable.SecoraWearableSDK
 import com.infineon.secora.wearable.util.CPLCData
 import com.infineon.secora.wearable.util.CasdCertificates
-import com.infineon.secora.wearable.apducdcvm.SetPuk
-import com.infineon.secora.wearable.protocolapi.IAsyncProtocol
+import com.infineon.secora.iwearable.IWearable
 import com.infineon.secora.wearable.scriptloader.JsonScriptLoader
-import com.infineon.secora.wearable.scriptloader.UseCaseDataProvider
 import java.util.concurrent.CompletableFuture
 
 /**
@@ -28,42 +26,34 @@ class ScriptRunner {
     private val logger: ApplicationLogger = getApplicationLogger(this::class.java.simpleName)
 
     /**
-     * Default constructor
-     * Initialize SetPuk with default data provider
-     */
-    init {
-        SetPuk(UseCaseDataProvider.getInstance().puk())
-    }
-
-    /**
      * Fetches SEID from device using CPLC script.
      * This method calls the SecoraWearableSDK to handle the entire CPLC flow.
      *
      * @param context  The application context for asset access
-     * @param protocol The async protocol instance
+     * @param adapter The async protocol adapter instance
      * @return CompletableFuture that completes with SEID string
      */
     fun fetchCPLCData(
         context: Context,
-        protocol: IAsyncProtocol
+        adapter: IWearable
     ): CompletableFuture<CPLCData> {
         logger.debug("Starting fetchCPLCData")
-        return SecoraWearableSDK.getInstance().getInterface().fetchCPLCData(context, protocol)
+        return SecoraWearableSDK.getInstance().getInterface().fetchCPLCData(context, adapter)
     }
 
     /**
      * Reads MDES and VTS CASD certificates from the secure element.
      *
      * @param context The application context for asset access.
-     * @param protocol The async protocol instance connected to the wearable.
+     * @param adapter The async protocol adapter instance connected to the wearable.
      * @return CompletableFuture that completes with parsed [CasdCertificates].
      */
     fun fetchCasdCertificates(
         context: Context,
-        protocol: IAsyncProtocol
+        adapter: IWearable
     ): CompletableFuture<CasdCertificates> {
         logger.debug("Starting fetchCasdCertificates")
-        return SecoraWearableSDK.getInstance().getInterface().fetchCasdCertificates(context, protocol)
+        return SecoraWearableSDK.getInstance().getInterface().fetchCasdCertificates(context, adapter)
     }
 
     /**
@@ -71,20 +61,22 @@ class ScriptRunner {
      * This method calls the SecoraWearableSDK to handle the entire PPSE flow.
      *
      * @param context      The application context for asset access
-     * @param protocol     The async protocol instance
-     * @param ppseFileName The logical name of the PPSE file (e.g., "PPSE-01", "PPSE-02", "PPSE-03")
+     * @param adapter     The async protocol adapter instance
+     * @param aid          The AID of the applet
+     * @param cardType     The type of card
+     * @param otherCardAppletInstanceAids Other card applet instance AIDs
      * @return CompletableFuture that completes with execution success boolean
      */
     fun executePPSEScript(
         context: Context,
-        protocol: IAsyncProtocol,
+        adapter: IWearable,
         aid: String,
         cardType: String,
         otherCardAppletInstanceAids: List<String> = emptyList()
     ): CompletableFuture<Boolean> {
         logger.debug("Starting executePPSEScript for:")
         return SecoraWearableSDK.getInstance().getInterface()
-            .executePPSEScript(context, protocol, aid, cardType, otherCardAppletInstanceAids)
+            .executePPSEScript(context, adapter, aid, cardType, otherCardAppletInstanceAids)
     }
 
     /**
@@ -93,19 +85,19 @@ class ScriptRunner {
      * and returns detailed results for each APDU command executed.
      *
      * @param isDeleteScriptExecution  The flag confirms if this is a delete script execution
-     * @param protocol  The async protocol instance
+     * @param adapter  The async protocol adapter instance
      * @param jsonBytes The JSON script bytes to execute
      * @return CompletableFuture that completes with list of ApduExecutionResult containing apduCommandId and apduCommandResponse
      */
     fun executeScript(
         isDeleteScriptExecution: Boolean,
-        protocol: IAsyncProtocol,
+        adapter: IWearable,
         jsonBytes: ByteArray
     ): CompletableFuture<List<JsonScriptLoader.ApduExecutionResult>> {
         return executeScript(
             isDeleteScriptExecution = isDeleteScriptExecution,
             clearDefaultCard = false,
-            protocol = protocol,
+            adapter = adapter,
             jsonBytes = jsonBytes
         )
     }
@@ -115,13 +107,13 @@ class ScriptRunner {
      *
      * @param isDeleteScriptExecution Whether this is a delete script execution
      * @param clearDefaultCard When true with delete, run clear-default APDU after delete
-     * @param protocol The async protocol instance
+     * @param adapter The async protocol adapter instance
      * @param jsonBytes The JSON script bytes to execute
      */
     fun executeScript(
         isDeleteScriptExecution: Boolean,
         clearDefaultCard: Boolean,
-        protocol: IAsyncProtocol,
+        adapter: IWearable,
         jsonBytes: ByteArray
     ): CompletableFuture<List<JsonScriptLoader.ApduExecutionResult>> {
         logger.debug(
@@ -129,6 +121,6 @@ class ScriptRunner {
                 "clearDefaultCard : $clearDefaultCard"
         )
         return SecoraWearableSDK.getInstance().getInterface()
-            .executeScript(isDeleteScriptExecution, clearDefaultCard, protocol, jsonBytes)
+            .executeScript(isDeleteScriptExecution, clearDefaultCard, adapter, jsonBytes)
     }
 }

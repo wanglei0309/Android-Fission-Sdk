@@ -203,6 +203,12 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"/>
 
+            <Button
+                android:id="@+id/tv_pay_environment"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textAllCaps="false" />
+
             <TextView
                 android:id="@+id/tv_pay_provision"
                 android:text="@string/FUNC_PAY_PROVISION"

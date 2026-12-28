@@ -44,7 +44,7 @@ class BankVerifyOtpFragment : BaseFragment() {
      */
     private fun initListeners() {
         binding.tvRequestCode.setOnClickListener {
-            prepareOtp(binding.tvTimer, false)
+            prepareOtp(binding.tvTimer, false, binding.tvRequestCode)
         }
     }
 
@@ -64,7 +64,7 @@ class BankVerifyOtpFragment : BaseFragment() {
                 binding.etBox6
             )
         )
-        prepareOtp(binding.tvTimer, false)
+        prepareOtp(binding.tvTimer, false, binding.tvRequestCode)
     }
 
     /**

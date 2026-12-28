@@ -19,15 +19,18 @@
 
     <include
         android:id="@+id/device_details"
-        layout="@layout/view_devices_scanned_device" />
+        layout="@layout/view_devices_scanned_device"
+        android:layout_width="@dimen/dp0"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
 
     <include
         android:id="@+id/status_chips"
         layout="@layout/view_wearable_status_chips"
-        android:layout_width="wrap_content"
+        android:layout_width="@dimen/dp0"
         android:layout_height="wrap_content"
-        android:layout_marginStart="@dimen/dp20"
-        android:layout_marginEnd="@dimen/dp20"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/device_details" />
@@ -62,6 +65,9 @@
         android:id="@+id/row_setup_passcode"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:minHeight="@dimen/dp50"
+        android:paddingTop="@dimen/dp15"
+        android:paddingBottom="@dimen/dp15"
         android:background="?attr/selectableItemBackground"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent">
@@ -129,7 +135,7 @@
             android:id="@+id/tv_change_passcode"
             style="@style/TextStyle400"
             android:layout_width="@dimen/dp0"
-            android:layout_marginEnd="@dimen/dp20"
+            android:layout_marginEnd="@dimen/dp25"
             android:text="@string/wearable_passcode_change_cta"
             android:textSize="@dimen/sp16"
             android:layout_marginStart="@dimen/dp40"
@@ -138,8 +144,31 @@
             app:layout_constraintStart_toEndOf="@id/img_change_passcode"
             app:layout_constraintTop_toTopOf="parent" />
 
+        <androidx.appcompat.widget.AppCompatImageView
+            android:id="@+id/iv_change_pass"
+            android:layout_width="@dimen/dp20"
+            android:layout_height="@dimen/dp20"
+            android:contentDescription="@null"
+            android:layout_marginEnd="@dimen/dp10"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toEndOf="@id/tv_change_passcode"
+            app:layout_constraintTop_toTopOf="parent"
+            app:srcCompat="@drawable/ic_right_16" />
+
     </androidx.constraintlayout.widget.ConstraintLayout>
     </androidx.cardview.widget.CardView>
+    <androidx.appcompat.widget.AppCompatButton
+        android:id="@+id/btn_forgot_pin"
+        style="@style/Widget.AppCompat.Button.Borderless"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="@dimen/dp12"
+        android:text="@string/wearable_forgot_passcode_link"
+        android:textAllCaps="false"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/change_passcode_card" />
+
     <!-- UC-09. Destructive, so it confirms before running. -->
     <androidx.cardview.widget.CardView
         android:id="@+id/clear_wearable_card"
@@ -151,7 +180,7 @@
         android:layout_marginBottom="@dimen/dp10"
         app:cardBackgroundColor="@color/white"
         app:cardCornerRadius="@dimen/dp1"
-        app:layout_constraintTop_toBottomOf="@+id/change_passcode_card">
+        app:layout_constraintTop_toBottomOf="@id/btn_forgot_pin">
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/row_clear_device"
         android:layout_width="match_parent"
@@ -177,13 +206,25 @@
             style="@style/TextStyle400"
             android:layout_width="@dimen/dp0"
             android:layout_marginStart="@dimen/dp40"
-            android:layout_marginEnd="@dimen/dp20"
+            android:layout_marginEnd="@dimen/dp25"
             android:text="@string/wearable_clear_device_cta"
             android:textSize="@dimen/sp16"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toEndOf="@id/img_clear_device"
             app:layout_constraintTop_toTopOf="parent" />
+
+        <androidx.appcompat.widget.AppCompatImageView
+            android:id="@+id/iv_wearable_wallet"
+            android:layout_width="@dimen/dp20"
+            android:layout_height="@dimen/dp20"
+            android:contentDescription="@null"
+            android:layout_marginEnd="@dimen/dp10"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toEndOf="@id/tv_clear_device"
+            app:layout_constraintTop_toTopOf="parent"
+            app:srcCompat="@drawable/ic_right_16" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
     </androidx.cardview.widget.CardView>

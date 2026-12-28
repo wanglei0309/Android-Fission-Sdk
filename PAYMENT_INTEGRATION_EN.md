@@ -15,7 +15,7 @@
 | **iWearable API** | Infineon (transport contract) | `:iwearable` JAR module + `IOdmSharedLink` for Fission |
 | **BLE SDK** | Infineon (optional) | `secora-ble-sdk2.3.2_PERF.aar` — standalone connect only |
 | **Fission SDK** | Linwear | Scan/pair/health BLE + **`connectOverFissionBle()`** |
-| **Watch UI sync** | Linwear protocol | `AT+FSS` / `AT+PIN` / `AT+ICP` / `0701–0703` (see `支付卡片应用层协议.md`) |
+| **Watch UI sync** | Linwear protocol | `AT+FSS` / `AT+PIN` / `AT+ICP` / `0701–0703` (spec not in this demo repo; ask Linwear) |
 
 ---
 

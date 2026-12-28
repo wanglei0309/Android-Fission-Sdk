@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  SPDX-FileCopyrightText: 2026 Infineon Technologies AG
+
+  SPDX-License-Identifier: MIT
+
+  Description: item_devices_bluetooth_empty_state.xml defines the empty state of the device list: a centered message that no SECORA device was found.
+-->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"

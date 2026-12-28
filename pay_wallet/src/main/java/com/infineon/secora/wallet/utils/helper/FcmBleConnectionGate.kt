@@ -20,6 +20,7 @@ import android.view.View
 import android.view.Window
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.infineon.secora.wallet.PayExternalLaunch
 import com.infineon.secora.wallet.R
 import com.infineon.secora.wallet.data.local.StorageRepository
 import com.infineon.secora.wallet.data.local.preference.PreferenceKey
@@ -28,7 +29,6 @@ import com.infineon.secora.wallet.domain.wearable.ble.BluetoothStateManager
 import com.infineon.secora.wallet.logger.ApplicationLogger
 import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
 import com.infineon.secora.wallet.ui.home.MainActivity
-import com.infineon.secora.wearable.ble.BleProtocol
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -68,7 +68,7 @@ object FcmBleConnectionGate {
         /** User tapped No on the reconnect dialog. */
         UserDeclinedReconnect,
 
-        /** BLE unavailable (off, no address, etc.) â€” dialog was not shown. */
+        /** BLE unavailable (off, no address, etc.) ¡ª dialog was not shown. */
         Aborted,
 
         /** User tapped Yes but reconnect failed. */
@@ -187,7 +187,7 @@ object FcmBleConnectionGate {
             // Stale Proceed must not skip the reconnect dialog when the device has since disconnected.
             if (cached == GateResult.Proceed) {
                 logger.debug(
-                    "FCM BLE gate: ignoring stale Proceed cache â€” target not connected seId=$targetSeId"
+                    "FCM BLE gate: ignoring stale Proceed cache ¡ª target not connected seId=$targetSeId"
                 )
                 clearCachedDecision(targetSeId)
                 return null
@@ -530,7 +530,7 @@ object FcmBleConnectionGate {
     ): BluetoothDevice? = try {
         adapter.getRemoteDevice(bleAddress)
     } catch (e: IllegalArgumentException) {
-        logger.debug("FCM BLE reconnect: invalid address $bleAddress â€” ${e.message}")
+        logger.debug("FCM BLE reconnect: invalid address $bleAddress ¡ª ${e.message}")
         hideReconnectLoading(activity)
         resumeBoolean(continuation, false)
         null
@@ -552,6 +552,15 @@ object FcmBleConnectionGate {
         device: BluetoothDevice,
         continuation: CancellableContinuation<Boolean>
     ) {
+        if (PayExternalLaunch.usesFissionSharedBleTransport()) {
+            activity.runOnUiThread {
+                hideReconnectLoading(activity)
+                val protocol = BluetoothStateManager.reuseHostSharedLinkIfAvailable(device)
+                val success = applyReconnectOutcome(seId, bleAddress, protocol, null)
+                resumeBoolean(continuation, success)
+            }
+            return
+        }
         BluetoothStateManager.connectBleDevice(activity, device)
             .orTimeout(25, TimeUnit.SECONDS)
             .whenComplete { protocol, throwable ->
@@ -575,7 +584,7 @@ object FcmBleConnectionGate {
     private fun applyReconnectOutcome(
         seId: String,
         bleAddress: String,
-        protocol: BleProtocol?,
+        protocol: com.infineon.secora.iwearable.IWearable?,
         throwable: Throwable?
     ): Boolean {
         val success = throwable == null && protocol != null

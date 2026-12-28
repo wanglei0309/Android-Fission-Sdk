@@ -21,11 +21,12 @@ import com.infineon.secora.wallet.data.local.StorageRepository
 import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
 import com.infineon.secora.wallet.utils.constants.Constants.SECORA
-import com.infineon.secora.wearable.BleConnectConfig
+import com.infineon.secora.ble.BleConnectConfig
 import com.infineon.secora.wearable.SecoraWearableSDK
-import com.infineon.secora.wearable.ble.BleProtocol
-import com.infineon.secora.wearable.protocolapi.IHostSharedBleProtocol
-import com.infineon.secora.wearable.protocolapi.ISecoraBleProtocol
+import com.infineon.secora.ble.SecoraBleAdapter
+import com.infineon.secora.ble.SecoraBleSDK
+import com.infineon.secora.iwearable.IOdmSharedLink
+import com.infineon.secora.iwearable.IWearable
 import java.util.Properties
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -53,6 +54,9 @@ import java.util.concurrent.TimeUnit
  * ```
  */
 object BluetoothStateManager {
+
+    private const val HOST_FISSION_BLE_REQUIRED =
+        "Host launch: use Fission SDK BLE only; call prepareSharedSecoraChannel before wallet connect"
 
     private const val BLE_PARAMETER_CONFIG_PROPERTIES = "bleParameterConfig.properties"
 
@@ -118,7 +122,7 @@ object BluetoothStateManager {
 
     /** Active SECORA protocol instance, kept so it can be reused across fragments / ScriptHandler instances. */
     @Volatile
-    var activeProtocol: ISecoraBleProtocol? = null
+    var activeProtocol: IWearable? = null
         private set
 
     /**
@@ -195,7 +199,7 @@ object BluetoothStateManager {
             .takeIf { it.isNotBlank() }
             ?.let { return it }
 
-        return activeProtocol?.bluetoothDevice?.address?.takeIf { it.isNotBlank() }
+        return activeProtocol?.resolveBluetoothDevice()?.address?.takeIf { it.isNotBlank() }
     }
 
     /**
@@ -203,29 +207,72 @@ object BluetoothStateManager {
      * but a transient ACL disconnect cleared the address cache.
      */
     private fun reconcileActiveProtocolConnection(seId: String) {
+        if (isSeIdMismatchWithHostChip(seId)) return
         val protocol = activeProtocol ?: return
-        val protocolAddress = protocol.bluetoothDevice.address?.takeIf { it.isNotBlank() } ?: return
+        val protocolAddress =
+            protocol.resolveBluetoothDevice()?.address?.takeIf { it.isNotBlank() } ?: return
+        val protocolNorm = normalizeAddress(protocolAddress) ?: return
         val resolved = resolveDeviceAddress(seId)
+        val resolvedNorm = resolved?.let { normalizeAddress(it) }
+        val isCurrentDevice =
+            normalizeSeId(StorageRepository.readString(PreferenceKey.DEVICE_SE_ID)) ==
+                normalizeSeId(seId)
 
+        // ��ǰѡ���豸�� SECORA ͨ���Դ��ʱ���Ի GATT Ϊ׼������ prefs ��� MAC ��״̬��һֱ��ɫ��
+        val chipSeId = normalizeSeId(hostChipSeId)
+        val rowSeId = normalizeSeId(seId)
         val matches = when {
-            resolved != null ->
-                normalizeAddress(resolved) == normalizeAddress(protocolAddress)
-            PayExternalLaunch.isHostLaunch() ->
-                normalizeSeId(StorageRepository.readString(PreferenceKey.DEVICE_SE_ID)) ==
-                    normalizeSeId(seId) &&
-                    PayExternalLaunch.addressesMatch(
-                        StorageRepository.readString(PreferenceKey.SELECTED_DEVICE_ADDRESS),
-                        protocolAddress
-                    )
+            resolvedNorm == protocolNorm -> true
+            chipSeId != null && rowSeId != null && chipSeId.equals(rowSeId, ignoreCase = true) -> true
+            isCurrentDevice && resolvedNorm != null && resolvedNorm == protocolNorm -> true
+            PayExternalLaunch.isHostLaunch() &&
+                PayExternalLaunch.addressesMatch(
+                    StorageRepository.readString(PreferenceKey.SELECTED_DEVICE_ADDRESS),
+                    protocolAddress
+                ) &&
+                (rowSeId == null || chipSeId == null || chipSeId.equals(rowSeId, ignoreCase = true)) -> true
             else -> false
         }
 
         if (!matches) return
 
         addConnectedDevice(protocolAddress, seId)
+        StorageRepository.saveString(PreferenceKey.SELECTED_DEVICE_ADDRESS, protocolAddress)
         if (StorageRepository.readString(PreferenceKey.bleAddressKey(seId)).isBlank()) {
             StorageRepository.saveString(PreferenceKey.bleAddressKey(seId), protocolAddress)
         }
+        normalizeSeId(seId)?.takeIf { it != seId }?.let { normalized ->
+            if (StorageRepository.readString(PreferenceKey.bleAddressKey(normalized)).isBlank()) {
+                StorageRepository.saveString(PreferenceKey.bleAddressKey(normalized), protocolAddress)
+            }
+        }
+    }
+
+    /**
+     * ��Ի��ƶ�ע��ɹ��󣬰� MAC��SE ID ���ڴ���������Ӽ��϶��롣
+     * ״̬����Bluetooth conn.������ [isDeviceConnected]��
+     */
+    fun syncSelectedDeviceConnection(seId: String) {
+        if (seId.isBlank()) return
+        if (isSeIdMismatchWithHostChip(seId)) {
+            getApplicationLogger("BluetoothStateManager")
+                .debug("syncSelectedDeviceConnection: skip seId=$seId, host chip seId=$hostChipSeId")
+            return
+        }
+        val protocol = activeProtocol
+        val address = protocol?.resolveBluetoothDevice()?.address?.takeIf { it.isNotBlank() }
+            ?: StorageRepository.readString(PreferenceKey.bleAddressKey(seId)).takeIf { it.isNotBlank() }
+            ?: StorageRepository.readString(PreferenceKey.SELECTED_DEVICE_ADDRESS).takeIf { it.isNotBlank() }
+        if (address.isNullOrBlank()) return
+
+        StorageRepository.saveString(PreferenceKey.DEVICE_SE_ID, seId)
+        StorageRepository.saveString(PreferenceKey.SELECTED_DEVICE_ADDRESS, address)
+        StorageRepository.saveString(PreferenceKey.bleAddressKey(seId), address)
+        normalizeSeId(seId)?.takeIf { it != seId }?.let {
+            StorageRepository.saveString(PreferenceKey.bleAddressKey(it), address)
+        }
+        addConnectedDevice(address, seId)
+        reconcileActiveProtocolConnection(seId)
     }
 
     /**
@@ -285,47 +332,185 @@ object BluetoothStateManager {
      * Stores the active BLE protocol so it can be reused by any ScriptHandler.
      * Call this whenever a new BLE connection is successfully established.
      */
-    fun setActiveProtocol(protocol: ISecoraBleProtocol?) {
+    fun setActiveProtocol(protocol: IWearable?) {
+        if (protocol !== activeProtocol) {
+            hostChipSeId = null
+        }
         activeProtocol = protocol
     }
 
     /**
+     * SE ID read from the chip (CPLC) behind the current host-shared SECORA channel.
+     * Null when the channel was registered without a successful CPLC read.
+     */
+    @Volatile
+    var hostChipSeId: String? = null
+        private set
+
+    /**
+     * True when the connected host chip's SE ID is known and differs from [seId], i.e. [seId]
+     * belongs to another wearable and must not be used for scripts on the current link.
+     */
+    fun isSeIdMismatchWithHostChip(seId: String?): Boolean {
+        val chip = normalizeSeId(hostChipSeId) ?: return false
+        val target = normalizeSeId(seId) ?: return false
+        return !chip.equals(target, ignoreCase = true)
+    }
+
+    /**
+     * Records the SE ID read from CPLC over [protocol] when it is the active host-shared channel.
+     */
+    fun onHostChipSeIdRead(protocol: IWearable?, seId: String?) {
+        if (protocol == null || protocol !== activeProtocol || protocol !is IOdmSharedLink) return
+        normalizeSeId(seId)?.let { hostChipSeId = it }
+    }
+
+    /** True when a host-shared SECORA channel is active but its chip SE ID could not be read. */
+    fun isHostChipUnverified(): Boolean =
+        activeProtocol is IOdmSharedLink && normalizeSeId(hostChipSeId) == null
+
+    /**
      * Registers a SECORA protocol backed by the host Fission BLE link (no second GATT).
+     *
+     * The cached [PreferenceKey.DEVICE_SE_ID] is only kept when it matches the chip behind
+     * [deviceAddress]; otherwise (including when the chip SE ID is unknown, since BLE_ADDRESS_*
+     * mappings may be stale) it is cleared so the wallet re-pairs and reads CPLC again.
      *
      * @param protocol Protocol discovered on the shared connection.
      * @param deviceAddress Normalized MAC of the connected wearable.
-     * @param seId Optional SE ID to associate with the connection cache.
+     * @param seId SE ID read from the connected chip's CPLC, or null when the read failed.
      */
+    /**
+     * When Fission host switches to another wearable, drop stale shared SECORA / connection cache
+     * so add-device UI and [isDeviceConnected] do not keep treating the previous MAC as live.
+     */
+    fun alignHostConnectionToWearableMac(deviceAddress: String) {
+        if (!PayExternalLaunch.isHostLaunch()) return
+        val targetNorm = normalizeAddress(deviceAddress) ?: return
+        val protocol = activeProtocol as? IOdmSharedLink
+        val protocolNorm = normalizeAddress(protocol?.resolveBluetoothDevice()?.address)
+        if (protocol != null && protocolNorm != null && protocolNorm != targetNorm) {
+            getApplicationLogger("BluetoothStateManager").debug(
+                "Host wearable MAC changed to $deviceAddress; releasing stale shared SECORA ($protocolNorm)"
+            )
+            protocol.releaseSharedTransport()
+            setActiveProtocol(null)
+            hostChipSeId = null
+        }
+        synchronized(lock) {
+            connectedDeviceAddresses.removeIf { normalizeAddress(it) != targetNorm }
+        }
+        addConnectedDevice(deviceAddress)
+        StorageRepository.saveString(PreferenceKey.SELECTED_DEVICE_ADDRESS, deviceAddress)
+    }
+
     fun registerHostProtocol(
-        protocol: ISecoraBleProtocol,
+        protocol: IWearable,
         deviceAddress: String,
         seId: String? = null
     ) {
+        val logger = getApplicationLogger("BluetoothStateManager")
         activeProtocol = protocol
-        addConnectedDevice(deviceAddress, seId)
-        val effectiveSeId = seId?.takeIf { it.isNotBlank() }
-            ?: StorageRepository.readString(PreferenceKey.DEVICE_SE_ID).takeIf { it.isNotBlank() }
+        val chipSeId = normalizeSeId(seId)
+        hostChipSeId = chipSeId
+        val cachedSeId = normalizeSeId(StorageRepository.readString(PreferenceKey.DEVICE_SE_ID))
+
+        val effectiveSeId = when {
+            chipSeId != null -> {
+                if (cachedSeId != null && !cachedSeId.equals(chipSeId, ignoreCase = true)) {
+                    logger.debug(
+                        "Host chip seId=$chipSeId on $deviceAddress differs from cached " +
+                            "DEVICE_SE_ID=$cachedSeId, clearing device selection"
+                    )
+                    StorageRepository.clearString(PreferenceKey.DEVICE_SE_ID)
+                    null
+                } else {
+                    cachedSeId
+                }
+            }
+            else -> {
+                if (cachedSeId != null) {
+                    logger.debug(
+                        "Host chip seId unknown on $deviceAddress, not trusting cached " +
+                            "DEVICE_SE_ID=$cachedSeId, clearing device selection"
+                    )
+                    StorageRepository.clearString(PreferenceKey.DEVICE_SE_ID)
+                }
+                null
+            }
+        }
+
+        if (chipSeId != null) {
+            clearAddressMappingsOfOtherSeIds(deviceAddress, chipSeId, cachedSeId)
+        }
+        addConnectedDevice(deviceAddress, effectiveSeId)
         if (effectiveSeId != null) {
             StorageRepository.saveString(PreferenceKey.bleAddressKey(effectiveSeId), deviceAddress)
         }
         StorageRepository.saveString(PreferenceKey.SELECTED_DEVICE_ADDRESS, deviceAddress)
-        getApplicationLogger("BluetoothStateManager")
-            .debug("Registered host shared SECORA protocol for $deviceAddress seId=$effectiveSeId")
+        logger.debug(
+            "Registered host shared SECORA protocol for $deviceAddress chipSeId=$chipSeId seId=$effectiveSeId"
+        )
     }
+
+    /**
+     * Removes BLE_ADDRESS_* entries that point [deviceAddress] at an SE ID other than [chipSeId].
+     */
+    private fun clearAddressMappingsOfOtherSeIds(
+        deviceAddress: String,
+        chipSeId: String,
+        cachedSeId: String?
+    ) {
+        val address = normalizeAddress(deviceAddress) ?: return
+        val candidates = StorageRepository.readString(PreferenceKey.PAIRED_SE_IDS)
+            .split(",")
+            .mapNotNull { normalizeSeId(it) }
+            .toMutableSet()
+        cachedSeId?.let { candidates.add(it) }
+        candidates
+            .filterNot { it.equals(chipSeId, ignoreCase = true) }
+            .filter { normalizeAddress(StorageRepository.readString(PreferenceKey.bleAddressKey(it))) == address }
+            .forEach {
+                StorageRepository.clearString(PreferenceKey.bleAddressKey(it))
+                getApplicationLogger("BluetoothStateManager")
+                    .debug("Cleared stale BLE_ADDRESS_$it -> $deviceAddress (chip seId=$chipSeId)")
+            }
+    }
+
+    /**
+     * When the Fission host owns the only GATT, the wallet must not call [IOdmSharedLink.releaseSharedTransport]
+     * during error/reconnect housekeeping — that orphans SECORA and leads to duplicate `connectGatt` / link drops.
+     */
+    private fun shouldPreserveHostSharedBleLink(protocol: IWearable?): Boolean =
+        PayExternalLaunch.isHostLaunch() && protocol is IOdmSharedLink
 
     /**
      * Disconnects and clears any active BLE protocol.
      * Must be called before opening a new GATT connection to the same device to
      * avoid duplicate connections (which hang on Android 13).
+     *
+     * @param force When true, tears down a host [IOdmSharedLink] as well (device detach / explicit user disconnect).
      */
-    fun disconnectActiveProtocol() {
+    fun disconnectActiveProtocol(force: Boolean = false) {
         val old = activeProtocol
+        if (!force && shouldPreserveHostSharedBleLink(old)) {
+            getApplicationLogger("BluetoothStateManager").debug(
+                "Host launch: skip disconnect of Fission shared SECORA link"
+            )
+            return
+        }
         activeProtocol = null
+        hostChipSeId = null
         if (old != null) {
             try {
                 when (old) {
-                    is IHostSharedBleProtocol -> old.releaseSharedChannel()
-                    else -> SecoraWearableSDK.getInstance().getInterface().disconnectBLEDevice(old)
+                    is IOdmSharedLink -> old.releaseSharedTransport()
+                    else -> {
+                        old.disconnect()
+                        if (!PayExternalLaunch.usesFissionSharedBleTransport()) {
+                            SecoraBleSDK.getInstance().disconnectBLEDevice(old)
+                        }
+                    }
                 }
             } catch (_: Exception) {
                 // best-effort disconnect
@@ -350,20 +535,38 @@ object BluetoothStateManager {
      * @param device  The Bluetooth device to connect to
      * @return CompletableFuture that completes with BleProtocol on success
      */
-    fun connectBleDevice(context: Context, device: BluetoothDevice): CompletableFuture<BleProtocol> {
+    /**
+     * Reuses the Fission host shared SECORA link when the wallet was launched from the Titan demo.
+     * Infineon [SecoraBleSDK] must not open a second GATT in that mode.
+     */
+    fun reuseHostSharedLinkIfAvailable(device: BluetoothDevice): IWearable? {
+        if (!PayExternalLaunch.usesFissionSharedBleTransport()) return null
+        val shared = activeProtocol as? IOdmSharedLink ?: return null
+        val sharedAddr = shared.resolveBluetoothDevice()?.address
+        return if (PayExternalLaunch.addressesMatch(sharedAddr, device.address)) shared else null
+    }
+
+    fun bleConnectConfig(context: Context, device: BluetoothDevice): BleConnectConfig {
         val appContext = context.applicationContext
-        val connectConfig = BleConnectConfig(
+        return BleConnectConfig(
             device,
             bleServiceUuid(appContext),
             bleCccdUuid(appContext),
             bleRequestUuid(appContext),
             bleResponseUuid(appContext)
         )
-        return SecoraWearableSDK.getInstance().getInterface().connectBLEDevice(context, connectConfig)
+    }
+
+    fun hostFissionBleRequiredMessage(): String = HOST_FISSION_BLE_REQUIRED
+
+    fun connectBleDevice(context: Context, device: BluetoothDevice): CompletableFuture<IWearable> {
+        val shared = reuseHostSharedLinkIfAvailable(device)
+            ?: return CompletableFuture.failedFuture(IllegalStateException(HOST_FISSION_BLE_REQUIRED))
+        return CompletableFuture.completedFuture(shared)
     }
 
     /**
-     * Check for the phone’s Bluetooth status.
+     * Check for the phone��s Bluetooth status.
      *
      * @param context The application context.
      */
@@ -378,7 +581,7 @@ object BluetoothStateManager {
      *
      * This method:
      * 1. Returns immediately if a valid BLE connection already exists
-     * 2. Attempts to reconnect using the SE → Bluetooth address mapping
+     * 2. Attempts to reconnect using the SE �� Bluetooth address mapping
      * 3. Enforces a timeout to avoid hanging flows
      * 4. Guarantees the callback is invoked exactly once
      *
@@ -386,22 +589,22 @@ object BluetoothStateManager {
      * @param bluetoothAdapter Adapter used to retrieve the remote BLE device
      * @param currentProtocol Existing BLE protocol instance (if already connected)
      * @param seId Secure Element identifier used to derive the BLE address
-     * @param seIdToBluetoothAddress Function mapping SE ID → Bluetooth MAC address
+     * @param seIdToBluetoothAddress Function mapping SE ID �� Bluetooth MAC address
      * @param onReady Callback invoked with a valid protocol or null on failure
      */
     fun ensureBleConnection(
         context: Context,
         bluetoothAdapter: BluetoothAdapter,
-        currentProtocol: ISecoraBleProtocol?,
+        currentProtocol: IWearable?,
         seId: String?,
         seIdToBluetoothAddress: (String) -> String,
-        onReady: (ISecoraBleProtocol?) -> Unit
+        onReady: (IWearable?) -> Unit
     ) {
         val logger = getApplicationLogger("BluetoothStateManager")
         val handler = Handler(Looper.getMainLooper())
         var completed = false
 
-        fun finish(protocol: ISecoraBleProtocol?) {
+        fun finish(protocol: IWearable?) {
             if (completed) return
             completed = true
             handler.removeCallbacksAndMessages(null)
@@ -410,7 +613,7 @@ object BluetoothStateManager {
 
         val active = activeProtocol
         if (isConnected && currentProtocol != null) {
-            logger.info("BLE already connected → continuing delink")
+            logger.info("BLE already connected �� continuing delink")
             finish(currentProtocol)
             return
         }
@@ -432,6 +635,24 @@ object BluetoothStateManager {
             return
         }
 
+        if (PayExternalLaunch.usesFissionSharedBleTransport()) {
+            val addressForHost = runCatching { seIdToBluetoothAddress(seId) }.getOrNull()
+            if (!addressForHost.isNullOrBlank()) {
+                runCatching {
+                    bluetoothAdapter.getRemoteDevice(addressForHost)
+                }.getOrNull()?.let { remote ->
+                    reuseHostSharedLinkIfAvailable(remote)?.let { protocol ->
+                        logger.info("Host launch: reusing Fission shared BLE for delink ($addressForHost)")
+                        finish(protocol)
+                        return
+                    }
+                }
+            }
+            logger.error("Host launch: Infineon BLE reconnect disabled; reconnect on Fission home")
+            finish(null)
+            return
+        }
+
         val address = runCatching { seIdToBluetoothAddress(seId) }.getOrNull()
         if (address == null) {
             logger.error("Failed to derive BLE address")
@@ -447,7 +668,7 @@ object BluetoothStateManager {
 
         try {
             val device = bluetoothAdapter.getRemoteDevice(address)
-            logger.info("Attempting BLE reconnect → $address")
+            logger.info("Attempting BLE reconnect �� $address")
 
             connectBleDevice(context, device)
                 .orTimeout(25, TimeUnit.SECONDS)

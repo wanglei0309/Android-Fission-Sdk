@@ -53,7 +53,7 @@ fun encodeDateBcd(yyyymmdd: String): ByteArray {
     }
 }
 
-/** Key usage values from Table 61 â€” tag 95's length AND value both depend on which cert this is. */
+/** Key usage values from Table 61 ¡ª tag 95's length AND value both depend on which cert this is. */
 enum class KeyUsage(val valueBytes: ByteArray) {
     /** CERT.KA-KLOC.ECDSA: length '01', value '82' (Digital signature verification) */
     CA_KLOC_ECDSA(byteArrayOf(0x82.toByte())),
@@ -123,7 +123,7 @@ object CvCertificateBuilder {
 
     /**
      * Builds one complete certificate (7F21 template) per Table 61, field order exactly as specified,
-     * signed with [issuerPrivateKey] (the CA/previous-cert key â€” NOT this cert's own subject key).
+     * signed with [issuerPrivateKey] (the CA/previous-cert key ¡ª NOT this cert's own subject key).
      */
     fun buildCertificate(spec: CertificateSpec, issuerPrivateKey: PrivateKey): ByteArray {
         val tag93 = Tlv.build(0x93, spec.serialNumber)
@@ -152,7 +152,7 @@ object CvCertificateBuilder {
      * CERT.OCE.ECKA, each cert signed by the previous one's private key (the first is signed by
      * the CA root key you already hold, [rootIssuerPrivateKey]).
      *
-     * @param entries ordered list of (spec, subjectKeyPair) â€” subjectKeyPair.private signs the
+     * @param entries ordered list of (spec, subjectKeyPair) ¡ª subjectKeyPair.private signs the
      *                *next* entry in the chain; it is never used to sign its own certificate.
      * @return list of complete 7F21 certificate byte arrays, in the same order as [entries]
      *         (intermediate CERT.KA-KLOC.ECDSA certs first, CERT.OCE.ECKA last).
@@ -177,16 +177,16 @@ object CvCertificateBuilder {
 /**
  * Builds the PERFORM SECURITY OPERATION command APDU(s) per Table 57-60. One certificate per
  * APDU (each cert here is well under the 65535-byte extended-length limit, so no intra-certificate
- * fragmentation is needed â€” only certificate-to-certificate chaining via P2 bit 8).
+ * fragmentation is needed ¡ª only certificate-to-certificate chaining via P2 bit 8).
  */
 object PsoCommandBuilder {
 
     /**
      * @param certificates ordered 7F21 byte arrays: 0..n-1 CERT.KA-KLOC.ECDSA, then CERT.OCE.ECKA last
-     * @param keyVersionNumber key version number of PK.CA-KLOC.ECDSA (P1 bits 1-7) â€” only meaningful
+     * @param keyVersionNumber key version number of PK.CA-KLOC.ECDSA (P1 bits 1-7) ¡ª only meaningful
      *                         for the first certificate; per the SW table, must match a version the
      *                         device actually has provisioned
-     * @param keyIdentifier key identifier of PK.CA-KLOC.ECDSA (P2 bits 1-7) â€” only meaningful for the
+     * @param keyIdentifier key identifier of PK.CA-KLOC.ECDSA (P2 bits 1-7) ¡ª only meaningful for the
      *                      first certificate; per the status-word table, the device requires this to
      *                      equal 0x10 for the first certificate, or it returns 6A88
      * @param cla '80' or '84' per Table 57

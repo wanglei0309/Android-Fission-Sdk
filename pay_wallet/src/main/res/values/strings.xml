@@ -41,6 +41,8 @@
     <string name="fingerprint">Fingerprint Authentication </string>
     <string name="enter_pin">Enter PIN</string>
     <string name="pairing_device">Pairing Device..</string>
+    <string name="payment_ic_power_failed">Failed to power on the payment IC</string>
+    <string name="connected_wearable_mismatch">The connected wearable is not %1$s. Connect that wearable, or add the connected wearable as a new device.</string>
     <string name="bluetooth_turn_on">Please turn on your phone bluetooth</string>
     <string name="bluetooth_reconnecting">Reconnecting Bluetooth..</string>
     <string name="bluetooth_reconnect_failed">Bluetooth reconnect failed…</string>
@@ -107,7 +109,9 @@
     <string name="menu_health">Health</string>
     <string name="terms_conditions">Terms and Conditions description</string>
     <string name="menu_pay">Wallet</string>
-    <string name="return_to_fission_home">Return to Demo home</string>
+    <string name="return_to_fission_home">返回Demo首页</string>
+    <string name="host_fission_ble_not_ready">请先在 Demo 首页用 Fission 连接手表并进入支付；钱包内不会使用英飞凌 BLE 二次连接。</string>
+    <string name="host_secora_ble_connect_disabled">宿主模式仅支持 Fission 已连接的手表（%1$s）；英飞凌 BLE SDK 连接已禁用。</string>
     <string name="wallet">Wallet</string>
     <string name="bank_alert_msg">Your bank has sent you an SMS. Please copy the code from the SMS here:</string>
     <string name="text_add_new_msg">Add a new card that is not in the list above:</string>
@@ -255,6 +259,7 @@
     <string name="bluetooth_not_connected">The Bluetooth device is not connected.</string>
     <string name="bluetooth_not_turned_on">Bluetooth is not turned On</string>
     <string name="no_response_data_received">No response data received</string>
+    <string name="wallet_login_oidc_issuer_mismatch">Login failed: the wallet server does not accept this sign-in token for OEM 3502 on the current environment.\n\nToken issuer (iss):\n%1$s\n\nCheck that the configured Cognito user pool matches the OIDC provider registered for OEM 3502 on PERF.</string>
     <string name="ble_missing_required_uuids_message">Unable to connect to %1$s. Required BLE UUIDs were not found.</string>
 
     <!--  Connecting Device Fragment  -->
@@ -279,9 +284,9 @@
     <string name="token_status_update_not_available">Token status update not available. Contact customer support</string>
     <string name="unable_register">Failed to register  </string>
     <string name="username_update_confirmation">Do you want to save the username?</string>
-    <string name="application_version">Version 1.7.1_0000_UAT</string>
+    <string name="application_version">Version 2.1.0</string>
     <string name="text_base_url">Base Url</string>
-    <string name="base_url_hint">https://secorawallet-uat.infineon.com</string>
+    <string name="base_url_hint">https://secorawallet-perf.infineon.com</string>
     <string name="token_service_url">Token Service Url</string>
     <string name="hint_card_number">1111 2222 3333 4444</string>
     <string name="hint_enter_cardholder_name">Enter Cardholder Name</string>
@@ -289,7 +294,7 @@
     <string name="hint_card_star">***</string>
     <string name="oem_info">OEM Info</string>
     <string name="pipe_symbol">|</string>
-    <string name="card_masked_format">%1$s **** %2$s - %3$s</string>
+    <string name="card_masked_format">%1$s **** %2$s</string>
     <string name="card_brand_amex">American Express</string>
     <string name="seconds_remaining">(%1$d s remaining…)</string>
     <string name="card_mastercard">Mastercard **** %1$s</string>
@@ -437,7 +442,7 @@
     <string name="wearable_passcode_in_progress">Please wait…</string>
 
     <!-- Entry points -->
-    <string name="wearable_passcode_setup_cta">Set up wearable passcode</string>
+    <string name="wearable_passcode_setup_cta">Set payment PIN</string>
     <string name="wearable_passcode_setup_banner">Set up your wearable passcode before adding your first payment card.</string>
     <string name="wearable_configuration">Wearable configuration</string>
     <string name="wearable_setting_title">Wearables</string>
@@ -450,14 +455,20 @@
     <string name="wearable_clear_device_locked">Device is locked. To move forward, please reset wearable</string>
     <string name="wearable_clear_device_confirm">Are you sure to clear wearable wallet? This action will delete all present cards from the wearable. You will need to add all your cards again.</string>
     <string name="wearable_clear_device_success">Wearable passcode cleared.</string>
+    <string name="wearable_forgot_passcode_link">Forgot payment PIN?</string>
+    <string name="wearable_forgot_backend_failed">The PIN was cleared on the watch, but the server update failed. Check your connection and retry.</string>
+    <string name="wearable_forgot_passcode_reset">Reset payment PIN</string>
+    <string name="wearable_forgot_passcode_confirm">This clears the payment PIN on your watch and keeps your payment cards. Set a new PIN before making payments. Continue?</string>
+    <string name="wearable_forgot_passcode_success">Payment PIN cleared. Set a new PIN to continue.</string>
+    <string name="wearable_forgot_passcode_failed">Could not reset the payment PIN. Check your watch connection and payment status, then try again.</string>
 
     <!-- Card list header and status chips -->
     <string name="available_payment_cards">Available payment card(s)</string>
     <!-- Bottom CTA on the card list: morphs with the BLE + CVM state -->
     <string name="card_list_cta_clear_wallet">Clear wearable wallet</string>
-    <string name="card_list_cta_set_passcode">Setup wearable passcode</string>
+    <string name="card_list_cta_set_passcode">Set payment PIN</string>
     <string name="card_list_cta_verify_passcode">Unlock payment</string>
-    <string name="card_list_setup_passcode_message">Setup wearable passcode before adding your first payment card</string>
+    <string name="card_list_setup_passcode_message">Set a payment PIN on your watch to continue.</string>
     <string name="card_list_device_locked_message">Device is locked. To move forward, please reset the wearable.</string>
     <string name="wearable_chip_bluetooth_connected">Bluetooth conn.</string>
     <string name="wearable_chip_payment_locked">Payment locked</string>
@@ -465,6 +476,10 @@
     <string name="wearable_chip_body_on">On body</string>
     <string name="wearable_chip_body_off">Off body</string>
     <string name="wearable_off_body_verify_blocked">Put the wearable on before verifying your passcode.</string>
+    <string name="wearable_off_body_notification_title">Wearable Off Body</string>
+    <string name="wearable_off_body_notification_message">Your wearable is off your body. Wear it to unlock payments or continue setup.</string>
+    <string name="wearable_status_channel_name">Wearable Status</string>
+    <string name="invalid_cplc_ic_type_se_group_id">Invalid or missing CPLC IC type and SE group ID</string>
 
     <!-- Wearable configuration status line -->
     <string name="wearable_passcode_state_unknown">Wearable passcode status unavailable.</string>
@@ -476,4 +491,63 @@
     <string name="dialog_title">SECORA Wallet </string>
     <string name="text_confirm">Confirm</string>
 
+    <string name="watch_card_sync_failed">Could not sync the card list to your watch. Keep Bluetooth connected and try again.</string>
+    <string name="device_registration_pending_confirmation">The server accepted the registration, but the wearable is not in the device list yet. Wait a moment and refresh the device list.</string>
+<string name="btn_login">Log in</string>
+<string name="text_failed">Failed</string>
+<string name="rupay">RuPay</string>
+<string name="wallet_pin_attempts_left">Wrong wallet PIN. %1$d attempts left.</string>
+<string name="wallet_pin_locked">Too many wrong wallet PINs. Try again in %1$d seconds.</string>
+<string name="wallet_pin_too_many_attempts">Too many wrong wallet PINs. Please log in again.</string>
+<string name="wallet_sdk_not_ready">The wallet is not ready yet. Please try again.</string>
+<string name="wallet_sdk_no_answer">No answer was received in time. Please try again.</string>
+<string name="available_devices">Available devices</string>
+<string name="wearable_title">Wearable</string>
+<string name="payment_card">Payment card</string>
+<string name="text_card_deleted_default_two_cards">Successfully deleted card. Your remaining card has been set as default.</string>
+<string name="text_card_deleted_default_three_cards">Successfully deleted card. Please select one of the remaining cards as new default card.</string>
+<string name="to_pay_add_first_wearable">To pay with your wearable, start by adding your first wearable device.</string>
+<string name="add_wearable">Add wearable</string>
+<string name="title_terms_and_conditions">Terms &amp; conditions</string>
+<string name="title_add_card">Add card</string>
+<string name="card_added_successfully">Card added successfully</string>
+<string name="card_active">Card active</string>
+<string name="refresh_txn">Pull down to refresh</string>
+<string name="scheme_not_supported_message">Unable to process the request. The scheme is not supported. Please contact the support team.</string>
+<string name="formatted_currency_code_amount">%1$s %2$s</string>
+<string name="formatted_currency_symbol_amount">%1$s%2$s</string>
+<string name="wearable_passcode_start_again">Please enter your passcode again from the start.</string>
+<string name="wearable_passcode_same_as_old">New passcode must be different from the current passcode.</string>
+<string name="wearable_no_passcode_set">No wearable passcode is set.</string>
+<string name="wearable_clear_device_backend_failed">Could not clear the wearable wallet on the server. Check your connection and try again.</string>
+<string name="card_list_ble_disconnected_message">Connect your wearable via Bluetooth to add and manage payment cards</string>
+<string name="connected">Connected</string>
+<string name="disconnected">Disconnected</string>
+<string name="retry_authentication_msg">Authenticate to proceed</string>
+<string name="retry">Retry</string>
+<string name="device_lock_required_message">Set a screen lock (PIN, pattern or password) on this device before signing in.</string>
+<string name="add_a_new_device">Add a new device</string>
+<string name="choose_how_to_connect_device">Choose how you want to connect your device</string>
+<string name="scan_nearby_device">Scan nearby device</string>
+<string name="login_email_required">Email *</string>
+<string name="login_password_required">Password *</string>
+<string name="processing_redigitization">Processing Redigitization...</string>
+<string name="card_redigitized_successfully">Card redigitized successfully</string>
+<string name="redigitize_pending">Redigitization is still in progress. Tap the card again in a moment.</string>
+<string name="redigitize_failed">Redigitization failed. Tap the card to try again.</string>
+<string name="redigitize_failed_card_removed">Redigitization failed. The card is being removed. Please add it again.</string>
+<string name="redigitize_velocity_exceeded">The redigitization limit for this month is reached. Please try again next month.</string>
+<string name="redigitize_status_mismatch">The card is not ready for redigitization. Pull down to refresh the card list and try again.</string>
+<string name="verify_identity">Verifying Identity...</string>
+<string name="redigitize">Redigitize</string>
+<string name="notification_default_title">SECORA™ Wallet Notification</string>
+<string name="card_update_received_tap_to_view">Card update received. Tap to view.</string>
+<string name="wearable_model_not_onboarded_for_oem">This wearable model is not onboarded for the configured OEM.</string>
+<string name="no_wearable_models_onboarded_for_oem">No wearable models are onboarded for the configured OEM.</string>
+<string name="text_unable_to_process_app_to_app">Your bank\'s app is not installed. Install it or choose another verification method.</string>
+<string name="text_issuer_app_cannot_handle_app_to_app">Issuer application cannot handle app-to-app authentication.</string>
+<string name="text_app_to_app_declined">Your bank could not verify you. Please choose another verification method.</string>
+<string name="text_app_to_app_failed">Verification with your bank could not be completed. Please try again.</string>
+<string name="text_app_to_app_invalid_code">Invalid authentication code received from the issuer application.</string>
+<string name="device_connected_successfully">Device connected successfully</string>
 </resources>

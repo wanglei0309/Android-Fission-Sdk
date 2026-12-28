@@ -245,9 +245,9 @@ object CognitoSignInFlowCoordinator {
                         logger.debug("Reset Password :: Password reset complete")
                         onSuccess(false)
                     }
-                     else -> {
-                         onFailure(OIDCFLowHelper.FAILED)
-                     }
+                    else -> {
+                        onFailure(OIDCFLowHelper.FAILED)
+                    }
                 }
 
             },
@@ -313,8 +313,7 @@ object CognitoSignInFlowCoordinator {
                 val idToken =
                     cognitoSession.userPoolTokensResult.value?.idToken
 
-                logger.debug("fetchAuthSession :: cognitoSession.userPoolTokensResult : ${cognitoSession.userPoolTokensResult}")
-                logger.debug("fetchAuthSession :: cognito id : $idToken")
+                logger.debug("fetchAuthSession :: cognito id token present: ${idToken != null}")
                 if (idToken == null) {
                     onFailure(OIDCFLowHelper.TOKEN_NOT_FOUND)
                     return@fetchAuthSession

@@ -41,12 +41,17 @@ object PropertiesManager {
      * Returns true when fetched [oemId] does not match [PropertyKey.OEM_ID] from `config.properties`.
      * Blank configured values are treated as no restriction.
      */
-    fun isConfiguredWalletOemMismatch(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") oemId: String): Boolean = false
+    fun isConfiguredWalletOemMismatch(context: Context, oemId: String): Boolean {
+        val configuredOemId = getPropertyFromAssets(context, PropertyKey.OEM_ID)
+        return configuredOemId.isNotBlank() &&
+            oemId.isNotBlank() &&
+            !configuredOemId.equals(oemId, ignoreCase = true)
+    }
 
     enum class PropertyKey {
         OEM_ID,
         OEM_NAME,
+        WEARABLE_ID,
         SE_TYPE_GROUP,
-        WEARABLE_ID
     }
 }

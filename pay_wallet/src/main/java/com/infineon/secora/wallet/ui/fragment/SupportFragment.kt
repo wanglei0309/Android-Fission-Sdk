@@ -24,11 +24,12 @@ import com.infineon.secora.wallet.databinding.FragmentCommonSupportBinding
 /**
  * SupportFragment : It handles the support related feature implementation
  *
- * @property contactNumber
- * @property privacyPolicyURL
- * @property contactWebsite
- * @property termsAndConditionsURL
- * @property contactEmail
+ * @property contactNumber Customer support phone number
+ * @property privacyPolicyURL Privacy policy URL
+ * @property contactWebsite Customer support website URL
+ * @property termsAndConditionsURL Terms and conditions URL
+ * @property contactEmail Customer support email address
+ * @property bankName Card issuer / bank name heading
  */
 class SupportFragment(
     val contactNumber: String,
@@ -36,6 +37,7 @@ class SupportFragment(
     val contactWebsite: String,
     val termsAndConditionsURL: String,
     val contactEmail: String,
+    val bankName: String = "",
 ) : BaseFragment() {
 
     private lateinit var binding: FragmentCommonSupportBinding
@@ -56,21 +58,30 @@ class SupportFragment(
     ): View {
         binding = FragmentCommonSupportBinding.inflate(inflater, container, false)
 
-        binding.tvCall.setOnClickListener {
+        val callAction = View.OnClickListener {
             val intent = Intent(Intent.ACTION_DIAL).apply {
                 data = "tel:$contactNumber".toUri()
             }
-            startActivity(intent)
+            try {
+                startActivity(intent)
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(requireContext(), getString(R.string.text_url_unavailable), Toast.LENGTH_SHORT).show()
+            }
         }
-        binding.tvMail.text = getString(R.string.email_to, contactEmail)
-        binding.tvCall.text = getString(R.string.text_call, contactNumber)
-        binding.tvMail.setOnClickListener {
+        binding.layoutCall.setOnClickListener(callAction)
+        binding.tvCall.setOnClickListener(callAction)
+
+        val mailAction = View.OnClickListener {
             openDefaultMailApp(contactEmail)
         }
+        binding.layoutMail.setOnClickListener(mailAction)
+        binding.tvMail.setOnClickListener(mailAction)
 
-        binding.tvWebsite.setOnClickListener {
+        val websiteAction = View.OnClickListener {
             openUrl(contactWebsite)
         }
+        binding.layoutWebsite.setOnClickListener(websiteAction)
+        binding.tvWebsite.setOnClickListener(websiteAction)
 
         binding.tvTerms.setOnClickListener {
             openUrl(termsAndConditionsURL)
@@ -83,12 +94,13 @@ class SupportFragment(
         binding.tvOpenApp.setOnClickListener {
             openOrInstallApp(requireContext(), resources.getString(R.string.open_app_package_name))
         }
-        return binding.root
 
+        return binding.root
     }
 
     /**
      * Called immediately after the fragment's view has been created.
+     * Shows each contact option only when its value is available.
      *
      * @param view The view returned by [onCreateView].
      * @param savedInstanceState Saved instance state bundle, if any.
@@ -96,31 +108,46 @@ class SupportFragment(
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        if (contactNumber.isNotEmpty() || !contactNumber.equals("null", ignoreCase = true)) {
+        // Bank name "0" is the placeholder stored for cards that have no issuer name.
+        if (!bankName.isMissing() && bankName != "0") {
+            binding.tvCardIssuerName.text = bankName
+            binding.tvCardIssuerName.visibility = View.VISIBLE
+        } else {
+            binding.tvCardIssuerName.visibility = View.GONE
+        }
+
+        if (!contactNumber.isMissing()) {
             binding.tvCall.text = contactNumber
+            binding.layoutCall.visibility = View.VISIBLE
         } else {
-            binding.tvCall.text = ""
+            binding.layoutCall.visibility = View.GONE
         }
 
-        if (contactEmail.isNotEmpty() || !contactEmail.equals("null", ignoreCase = true)) {
+        if (!contactEmail.isMissing()) {
             binding.tvMail.text = contactEmail
+            binding.layoutMail.visibility = View.VISIBLE
         } else {
-            binding.tvMail.text = ""
+            binding.layoutMail.visibility = View.GONE
         }
 
-        if (contactWebsite.isNullOrBlank() || contactWebsite.equals("null", ignoreCase = true)) {
-            binding.tvWebsite.text = ""
+        if (!contactWebsite.isMissing()) {
+            binding.tvWebsite.text = contactWebsite
+            binding.layoutWebsite.visibility = View.VISIBLE
+        } else {
+            binding.layoutWebsite.visibility = View.GONE
         }
 
-        if (termsAndConditionsURL.isNullOrBlank() || termsAndConditionsURL.equals("null", ignoreCase = true)){
-            binding.tvTerms.text = ""
-        }
-
-        if (privacyPolicyURL.isNullOrBlank() || privacyPolicyURL.equals("null", ignoreCase = true)){
-            binding.tvPrivacy.text = ""
-        }
-
+        // Terms and conditions & privacy policy hidden as of now as per design
+        binding.tvTerms.visibility = View.GONE
+        binding.tvPrivacy.visibility = View.GONE
+        binding.tvOr.visibility = View.GONE
+        binding.footerLayout.visibility = View.GONE
     }
+
+    /**
+     * True when the value is blank or the literal "null" string returned by the backend.
+     */
+    private fun String.isMissing(): Boolean = isBlank() || equals("null", ignoreCase = true)
 
     /**
      * openDefaultMailApp() : Open default mail app
@@ -140,16 +167,25 @@ class SupportFragment(
 
     /**
      * Opens [url] in a browser, or shows a toast if the URL is missing or cannot be handled.
+     * A URL without a scheme is opened as https.
      *
      * @param url Website, terms, or privacy policy URL from card metadata.
      */
     private fun openUrl(url: String) {
-        if (url.isBlank() || url.equals("null", ignoreCase = true)) {
+        if (url.isMissing()) {
             Toast.makeText(requireContext(), getString(R.string.text_url_unavailable), Toast.LENGTH_SHORT).show()
             return
         }
+        val targetUrl = url.trim()
+        val formattedUrl = if (!targetUrl.startsWith("http://", ignoreCase = true) &&
+            !targetUrl.startsWith("https://", ignoreCase = true)
+        ) {
+            "https://$targetUrl"
+        } else {
+            targetUrl
+        }
         try {
-            startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+            startActivity(Intent(Intent.ACTION_VIEW, formattedUrl.toUri()))
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(requireContext(), getString(R.string.text_url_unavailable), Toast.LENGTH_SHORT).show()
         }
@@ -177,16 +213,18 @@ class SupportFragment(
                 val playStoreIntent = Intent(
                     Intent.ACTION_VIEW,
                     "market://details?id=$packageName".toUri()
-                )
-                playStoreIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
                 context.startActivity(playStoreIntent)
             } catch (_: ActivityNotFoundException) {
                 // Fallback if Play Store is not available
                 val webIntent = Intent(
                     Intent.ACTION_VIEW,
                     "https://play.google.com/store/apps/details?id=$packageName".toUri()
-                )
-                webIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
                 context.startActivity(webIntent)
             }
         }

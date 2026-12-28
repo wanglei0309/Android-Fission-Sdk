@@ -12,16 +12,18 @@ import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import com.infineon.secora.wallet.domain.wearable.ble.BluetoothStateManager
 import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
 import com.infineon.secora.wallet.utils.constants.BundleKey
-import com.infineon.secora.wallet.utils.helper.ConfiguredWalletIdentity
-import com.infineon.secora.wearable.protocolapi.IHostSharedBleProtocol
+import com.infineon.secora.iwearable.IOdmSharedLink
 import java.util.Locale
 
 /**
- * 宿主 demo 在主页用 Fission SDK 完成扫描/连接后，带着 MAC 跳进支付模块时的衔接层。
+ * ���� demo ����ҳ�� Fission SDK ���ɨ��/���Ӻ󣬴��� MAC ����֧��ģ��ʱ���νӲ㡣
  *
- * Fission 主 BLE 保持不断开；SECORA 走共享 GATT，由宿主注册 [BluetoothStateManager.registerHostProtocol]。
+ * Fission �� BLE ���ֲ��Ͽ���SECORA �߹��� GATT��������ע�� [BluetoothStateManager.registerHostProtocol]��
+ * Titan / LA66 ��ɰ�һ�£�**��һ�� Fission GATT**����ֹӢ���� [com.infineon.secora.ble.SecoraBleSDK] �� `connectGatt`��
  */
 object PayExternalLaunch {
+
+    private const val FISSION_BLE_MANAGE_CLASS = "com.fission.wear.sdk.v2.FissionSdkBleManage"
 
     const val EXTRA_PRECONNECTED = "pay_external_preconnected"
     const val EXTRA_FISSION_BLE_CONNECTED = "pay_fission_ble_connected"
@@ -55,6 +57,13 @@ object PayExternalLaunch {
     fun isHostLaunch(): Boolean =
         StorageRepository.readBoolean(PreferenceKey.HOST_LAUNCH_ACTIVE)
 
+    /**
+     * True when the wallet must not open a second Infineon BLE GATT (Fission host / embed).
+     * Matches legacy Titan behaviour: payment SECORA rides on [FissionSdkBleManage] only.
+     */
+    fun usesFissionSharedBleTransport(): Boolean =
+        true
+
     fun addressesMatch(a: String?, b: String?): Boolean {
         if (a.isNullOrBlank() || b.isNullOrBlank()) return false
         fun canonical(value: String) =
@@ -78,21 +87,22 @@ object PayExternalLaunch {
     fun shouldIgnoreHostAclDisconnect(address: String?): Boolean = isHostSelectedDeviceAddress(address)
 
     fun handleIfNeeded(activity: AppCompatActivity, intent: Intent?) {
-        ConfiguredWalletIdentity.seedHardcodedIdentity(activity)
-        markHostLaunchFromIntent(intent)
+        enableSharedBleTransportIfFissionConnected(intent)
         if (intent == null || !intent.getBooleanExtra(EXTRA_PRECONNECTED, false)) {
             return
         }
 
-        val mac = intent.getStringExtra(BundleKey.DEVICE_BLE_ADDRESS)?.trim()?.uppercase(Locale.US).orEmpty()
-        if (mac.isEmpty() || !BluetoothAdapter.checkBluetoothAddress(mac)) {
-            logger.debug("ExternalLaunch : invalid MAC=$mac")
+        val intentMac = intent.getStringExtra(BundleKey.DEVICE_BLE_ADDRESS)?.trim()?.uppercase(Locale.US).orEmpty()
+            .takeIf { it.isNotEmpty() && BluetoothAdapter.checkBluetoothAddress(it) }
+
+        val mac = syncHostConnectedWearableFromFission(intentMac)
+        if (mac.isNullOrEmpty()) {
+            logger.debug("ExternalLaunch : invalid MAC after host sync (intent=$intentMac)")
             return
         }
 
         val deviceName = intent.getStringExtra(BundleKey.DEVICE_NAME)?.trim().orEmpty()
-        StorageRepository.saveString(PreferenceKey.SELECTED_DEVICE_ADDRESS, mac)
-        if (deviceName.isNotEmpty()) {
+        if (deviceName.isNotEmpty() && addressesMatch(mac, intentMac)) {
             StorageRepository.saveString(PreferenceKey.DEVICE_NAME, deviceName)
         }
         logger.debug("ExternalLaunch : preconnected device mac=$mac name=$deviceName")
@@ -112,10 +122,56 @@ object PayExternalLaunch {
         logger.debug("ExternalLaunch : waiting for host to register shared SECORA protocol")
     }
 
+    /**
+     * Aligns wallet prefs with the wearable Fission SDK is actually connected to.
+     * Intent MAC is a hint only; live GATT connection wins when it disagrees (e.g. user switched watches).
+     */
+    fun syncHostConnectedWearableFromFission(intentMac: String? = null): String? {
+        val stored = StorageRepository.readString(PreferenceKey.SELECTED_DEVICE_ADDRESS).trim()
+            .uppercase(Locale.US)
+            .takeIf { it.isNotEmpty() && BluetoothAdapter.checkBluetoothAddress(it) }
+
+        if (!isHostLaunch() && !isFissionSdkBleConnected()) {
+            return stored
+        }
+
+        val fissionMac = resolveFissionConnectedMac()
+        val intentCanonical = intentMac?.trim()?.uppercase(Locale.US)
+            ?.takeIf { it.isNotEmpty() && BluetoothAdapter.checkBluetoothAddress(it) }
+
+        val resolved = when {
+            fissionMac != null && intentCanonical != null && !addressesMatch(fissionMac, intentCanonical) -> {
+                logger.debug(
+                    "ExternalLaunch : intent MAC $intentCanonical differs from Fission $fissionMac, using Fission"
+                )
+                fissionMac
+            }
+            fissionMac != null -> fissionMac
+            intentCanonical != null -> intentCanonical
+            else -> stored
+        } ?: return null
+
+        val macChanged = stored == null || !addressesMatch(stored, resolved)
+        if (macChanged || stored == null) {
+            StorageRepository.saveString(PreferenceKey.SELECTED_DEVICE_ADDRESS, resolved)
+        }
+        if (macChanged) {
+            val connectedName = resolveFissionConnectedDeviceName()
+            if (!connectedName.isNullOrBlank()) {
+                StorageRepository.saveString(PreferenceKey.DEVICE_NAME, connectedName)
+            } else {
+                StorageRepository.saveString(PreferenceKey.DEVICE_NAME, "")
+            }
+            BluetoothStateManager.alignHostConnectionToWearableMac(resolved)
+            logger.debug("ExternalLaunch : host wearable switched to mac=$resolved name=$connectedName")
+        }
+        return resolved
+    }
+
     fun releaseSharedHostChannel() {
         val protocol = BluetoothStateManager.activeProtocol
-        if (protocol is IHostSharedBleProtocol) {
-            protocol.releaseSharedChannel()
+        if (protocol is IOdmSharedLink) {
+            protocol.releaseSharedTransport()
         }
         BluetoothStateManager.setActiveProtocol(null)
     }
@@ -126,4 +182,67 @@ object PayExternalLaunch {
         StorageRepository.saveBoolean(PreferenceKey.HOST_LAUNCH_ACTIVE, false)
         activity.finish()
     }
+
+    /**
+     * Closes the wallet UI after a failed login (or back from login) without releasing the host's
+     * shared SECORA channel or clearing [PreferenceKey.HOST_LAUNCH_ACTIVE].
+     */
+    fun finishWalletKeepingHostBle(activity: AppCompatActivity) {
+        logger.debug("ExternalLaunch : finish wallet UI, keep host BLE")
+        activity.finish()
+    }
+
+    /**
+     * When Fission SDK is on the classpath and main BLE is already connected, force host/shared mode
+     * so Infineon 2.3.x wallet code never starts [SecoraBleSDK] connect.
+     */
+    fun enableSharedBleTransportIfFissionConnected(intent: Intent?) {
+        markHostLaunchFromIntent(intent)
+        val intentMac = intent?.getStringExtra(BundleKey.DEVICE_BLE_ADDRESS)?.trim()?.uppercase(Locale.US)
+            ?.takeIf { it.isNotEmpty() && BluetoothAdapter.checkBluetoothAddress(it) }
+
+        if (!isHostLaunch() && isFissionSdkBleConnected()) {
+            StorageRepository.saveBoolean(PreferenceKey.HOST_LAUNCH_ACTIVE, true)
+        }
+        if (!isHostLaunch() && !isFissionSdkBleConnected()) return
+
+        val mac = syncHostConnectedWearableFromFission(intentMac)
+        if (mac.isNullOrEmpty()) return
+        logger.debug("ExternalLaunch : Fission BLE active, shared transport only for mac=$mac")
+    }
+
+    private fun isFissionSdkBleConnected(): Boolean =
+        runCatching {
+            val clazz = Class.forName(FISSION_BLE_MANAGE_CLASS)
+            val instance = clazz.getMethod("getInstance").invoke(null) ?: return false
+            clazz.getMethod("isConnected").invoke(instance) as Boolean
+        }.getOrDefault(false)
+
+    private fun resolveFissionConnectedMac(): String? {
+        invokeFissionBleManageStringGetter("getConnectedMacAddress")?.let { return it }
+        return runCatching {
+            val clazz = Class.forName(FISSION_BLE_MANAGE_CLASS)
+            val instance = clazz.getMethod("getInstance").invoke(null) ?: return null
+            val device =
+                clazz.getMethod("getConnectedBleDevice").invoke(instance) as? android.bluetooth.BluetoothDevice
+            device?.address?.trim()?.uppercase(Locale.US)?.takeIf { BluetoothAdapter.checkBluetoothAddress(it) }
+        }.getOrNull()
+    }
+
+    private fun invokeFissionBleManageStringGetter(methodName: String): String? =
+        runCatching {
+            val clazz = Class.forName(FISSION_BLE_MANAGE_CLASS)
+            val instance = clazz.getMethod("getInstance").invoke(null) ?: return null
+            val value = clazz.getMethod(methodName).invoke(instance) as? String
+            value?.trim()?.uppercase(Locale.US)?.takeIf { BluetoothAdapter.checkBluetoothAddress(it) }
+        }.getOrNull()
+
+    private fun resolveFissionConnectedDeviceName(): String? =
+        runCatching {
+            val clazz = Class.forName(FISSION_BLE_MANAGE_CLASS)
+            val instance = clazz.getMethod("getInstance").invoke(null) ?: return null
+            val device =
+                clazz.getMethod("getConnectedBleDevice").invoke(instance) as? android.bluetooth.BluetoothDevice
+            device?.name?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
 }

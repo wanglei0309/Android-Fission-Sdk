@@ -15,15 +15,18 @@
 
     <include
         android:id="@+id/device_details"
-        layout="@layout/view_devices_scanned_device" />
+        layout="@layout/view_devices_scanned_device"
+        android:layout_width="@dimen/dp0"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
 
     <include
         android:id="@+id/status_chips"
         layout="@layout/view_wearable_status_chips"
-        android:layout_width="wrap_content"
+        android:layout_width="@dimen/dp0"
         android:layout_height="wrap_content"
-        android:layout_marginStart="@dimen/dp20"
-        android:layout_marginEnd="@dimen/dp20"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintTop_toBottomOf="@id/device_details" />
@@ -31,7 +34,7 @@
     <include
         android:id="@+id/card_branding"
         layout="@layout/view_wallet_card_branding"
-        android:layout_width="match_parent"
+        android:layout_width="@dimen/dp0"
         android:layout_height="wrap_content"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
@@ -49,7 +52,7 @@
             android:id="@+id/tvNickName"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_margin="@dimen/dp20"
+            android:layout_margin="@dimen/dp10"
             android:textAppearance="@style/TextStyle400LightBlack"
             android:ellipsize="end"
             android:gravity="center"
@@ -61,7 +64,7 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="@dimen/dp1"
-            android:layout_marginTop="@dimen/dp15"
+            android:layout_marginTop="@dimen/dp10"
             android:background="@color/bluetooth_device_select_background"
             app:layout_constraintTop_toBottomOf="@+id/tvNickName" />
     </androidx.constraintlayout.widget.ConstraintLayout>

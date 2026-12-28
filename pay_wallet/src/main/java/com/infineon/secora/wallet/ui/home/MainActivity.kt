@@ -48,7 +48,6 @@ import com.bumptech.glide.Glide
 import com.infineon.secora.wallet.BuildConfig
 import com.infineon.secora.wallet.PayExternalLaunch
 import com.infineon.secora.wallet.R
-import com.infineon.secora.wallet.utils.helper.ConfiguredWalletIdentity
 import com.infineon.secora.wallet.data.local.StorageRepository
 import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import com.infineon.secora.wallet.databinding.ActivityMainBinding
@@ -61,17 +60,11 @@ import com.infineon.secora.wallet.firebase.EventBus
 import com.infineon.secora.wallet.firebase.FirebaseManager
 import com.infineon.secora.wallet.logger.ApplicationLogger
 import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
-import com.infineon.secora.wallet.ui.fragment.CardListFragment
 import com.infineon.secora.wallet.ui.fragment.BaseFragment
+import com.infineon.secora.wallet.ui.fragment.CardListFragment
 import com.infineon.secora.wallet.ui.fragment.CreateWalletFragment
 import com.infineon.secora.wallet.ui.fragment.EnterWalletFragment
-import com.infineon.secora.wallet.ui.fragment.HomeFragment
-import com.infineon.secora.wallet.utils.helper.DigitizationDeleteFlowGate
-import com.infineon.secora.wallet.utils.helper.FcmSecureFlowCoordinator
-import com.infineon.secora.wallet.utils.helper.ScreenCaptureProtection
-import com.infineon.secora.wallet.utils.helper.showSecure
 import com.infineon.secora.wallet.utils.StringUtils.isEmptyString
-import com.infineon.secora.wallet.utils.helper.UIHelper
 import com.infineon.secora.wallet.utils.Utils
 import com.infineon.secora.wallet.utils.constants.BundleKey
 import com.infineon.secora.wallet.utils.constants.Constants.ACTION_CARD
@@ -81,6 +74,13 @@ import com.infineon.secora.wallet.utils.constants.Constants.ACTION_OPEN_DEVICE_L
 import com.infineon.secora.wallet.utils.constants.Constants.ACTION_TOGGLE
 import com.infineon.secora.wallet.utils.constants.Constants.AVATAR_BLUE_COLOR
 import com.infineon.secora.wallet.utils.constants.Constants.DELETED_CARD
+import com.infineon.secora.wallet.utils.helper.ConfiguredWalletIdentity
+import com.infineon.secora.wallet.utils.helper.DigitizationDeleteFlowGate
+import com.infineon.secora.wallet.utils.helper.FcmSecureFlowCoordinator
+import com.infineon.secora.wallet.utils.helper.ScreenCaptureProtection
+import com.infineon.secora.wallet.utils.helper.UIHelper
+import com.infineon.secora.wallet.utils.helper.showSecure
+import com.infineon.secora.wallet.utils.helper.WalletLock
 import jp.wasabeef.blurry.Blurry
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicLong
@@ -105,11 +105,13 @@ class MainActivity : AppCompatActivity() {
     private var isBlurShown = false
     private val blurOverlayGeneration = AtomicLong(0L)
     private var lastWalletTabClickMs: Long = 0L
+    private var hostExitButton: TextView? = null
+    private var hostExitBackCallback: OnBackPressedCallback? = null
 
     companion object {
         private const val WALLET_TAB_TAP_DEBOUNCE_MS = 700L
 
-        /** Wallet 顶层页显示「返回Demo首页」；进入开卡/卡片详情等子页时隐藏，避免与 Toolbar 返回键重叠。 */
+        /** Wallet top-level destinations that show «return to demo home» (hide on card/detail sub-pages). */
         private val HOST_EXIT_VISIBLE_DESTINATIONS = setOf(
             R.id.deviceListFragment,
             R.id.enterWalletPin,
@@ -123,8 +125,6 @@ class MainActivity : AppCompatActivity() {
     private val initialsCache = mutableMapOf<String, Bitmap>()
 
     private var portalDelinkSuccessDialog: Dialog? = null
-    private var hostExitButton: TextView? = null
-    private var hostExitBackCallback: OnBackPressedCallback? = null
 
     /**
      * Initializes the activity, sets up the navigation graph and bottom navigation.
@@ -132,24 +132,76 @@ class MainActivity : AppCompatActivity() {
      * @param savedInstanceState the saved instance state from a previous configuration (if any)
      */
     override fun onCreate(savedInstanceState: Bundle?) {
-        // 仅作用于 Wallet Activity，避免 setDefaultNightMode 触发宿主 MainActivity recreate 并断 BLE。
         delegate.localNightMode = AppCompatDelegate.MODE_NIGHT_NO
         super.onCreate(savedInstanceState)
+        com.infineon.secora.wallet.PayExternalLaunch.handleIfNeeded(this, intent)
+        ConfiguredWalletIdentity.seedHardcodedIdentity(applicationContext)
         ScreenCaptureProtection.apply(this)
+        setupEventBusCollection()
 
-        // Start EventBus collection ONCE for the whole Activity lifecycle
+        initializeActivity()
+        setupStatusBarColor()
+        loadUserPreferences()
+        setupNavigation()
+        setupToolbar()
+        setupBottomNavigation()
+        savedInstanceState?.let { state ->
+            val selectedTab = state.getInt(
+                BundleKey.SELECTED_TAB,
+                R.id.menu_home
+            )
+            currentVisibleFragmentId = when (selectedTab) {
+                R.id.menu_health -> R.id.nav_host_fragment_health
+                R.id.menu_pay -> R.id.nav_host_fragment_wallet
+                else -> R.id.nav_host_fragment_home
+            }
+
+            logger.debug("onCreate: Restoring selected tab $selectedTab")
+
+            binding.root.post {
+                binding.bottomNavigationViewMain.selectedItemId = selectedTab
+                when (selectedTab) {
+                    R.id.menu_home -> handleHomeMenuSelected()
+                    R.id.menu_health -> handleHealthMenuSelected()
+                    R.id.menu_pay -> {
+                        lastWalletTabClickMs = 0L
+                        handlePayMenuSelected()
+                    }
+                }
+
+                showLoading(false, "")
+                hideBlurryOverlay()
+            }
+        }
+
+        setupActionBar()
+        setupHostExitIfNeeded()
+        handleNotificationNavigation(intent)
+    }
+
+    /**
+     * Collects EventBus events while the lifecycle is in the STARTED state.
+     * Handles force logout, user session validation, and device/card-related events.
+     */
+    private fun setupEventBusCollection() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 EventBus.events.collect { event ->
                     if (event.action == ACTION_FORCE_LOGOUT) {
-                        (getCurrentFragment() as? BaseFragment)?.navigateToLoginScreen(getString(R.string.max_device_login_reached))
+                        (getCurrentFragment() as? BaseFragment)?.navigateToLoginScreen(
+                            getString(R.string.max_device_login_reached)
+                        )
                         return@collect
                     }
+
                     if (Utils.isUserNotLoggedIn()) {
                         logger.debug(" :: Event Bus : User not logged in")
-                        FirebaseManager.deleteToken(StorageRepository.readString(PreferenceKey.FCM_TOKEN).isNotEmpty())
+                        FirebaseManager.deleteToken(
+                            StorageRepository.readString(PreferenceKey.FCM_TOKEN).isNotEmpty()
+                        )
                         return@collect
                     }
+
                     when (event.action) {
                         ACTION_NAVIGATE_LISTENER -> handleDeviceDetachNotification(event)
                         ACTION_OPEN_DEVICE_LIST -> handleOpenDeviceListEvent()
@@ -158,23 +210,24 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-
-        initializeActivity()
-        setupStatusBarColor()
-        loadUserPreferences()
-        setupNavigation()
-        setupToolbar()
-        setupBottomNavigation()
-        setupActionBar()
-        handleNotificationNavigation(intent)
-        PayExternalLaunch.handleIfNeeded(this, intent)
-        ConfiguredWalletIdentity.seedHardcodedIdentity(this)
-        lifecycleScope.launch {
-            WalletRepository.syncOemDetailsFromPreferences(this@MainActivity)
-        }
-        setupHostExitIfNeeded()
     }
 
+    /**
+     * Saves the currently selected bottom navigation tab to restore it after recreation.
+     * @param outState Bundle used to store the selected tab state.
+     */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(BundleKey.SELECTED_TAB, binding.bottomNavigationViewMain.selectedItemId)
+    }
+
+    /**
+     * Opens the card detail screen when the activity was started from a notification. It reads the digitization
+     * reference number from the intent, loads the card locally or from the provision API and, if the user is logged
+     * in, opens the wallet PIN screen, which shows the card detail screen once the PIN is correct.
+     *
+     * @param intent The intent that may carry the digitization reference number, or null.
+     */
     private fun handleNotificationNavigation(intent: Intent?) {
         val digitizationReferenceNumber = intent?.getStringExtra(BundleKey.ENTITY_ID)
         logger.debug(":: MainScreen Fetching intent Data")
@@ -192,7 +245,9 @@ class MainActivity : AppCompatActivity() {
                 digitizationReferenceNumber
             )
             if (card.digitizationReferenceNumber != null && isUserLoggedIn) {
-                logger.debug(":: MainScreen Notification Navigation with Data")
+                // The card is always opened through the wallet PIN screen, also when the app is already open: the
+                // launcher activity is exported, so any app can send this extra, and the PIN must guard the card.
+                logger.debug(":: MainScreen Notification Navigation with Data : PIN first")
                 val walletNavHost =
                     supportFragmentManager.findFragmentById(R.id.nav_host_fragment_wallet) as NavHostFragment
                 val navController = walletNavHost.navController
@@ -201,24 +256,7 @@ class MainActivity : AppCompatActivity() {
                 val bundle = Bundle().apply {
                     putString(BundleKey.ENTITY_ID, digitizationReferenceNumber)
                 }
-                val currentDestination =
-                    navHostFragment.findNavController().currentDestination?.id
-                if (currentDestination == R.id.enterWalletPin) {
-                    logger.debug(":: MainScreen Notification Flow : Two Step Flow")
-                    navController.navigate(
-                        R.id.enterWalletPin, bundle
-                    )
-                } else {
-                    val detailBundle = Utils.prepareBundleWithCardDetails(card)
-                    StorageRepository.saveString(PreferenceKey.DIGITIZATION_REFERENCE_NUMBER, card.digitizationReferenceNumber.toString())
-                    card.paymentAppInstanceId?.takeIf { it.isNotBlank() }?.let { pid ->
-                        StorageRepository.saveString(PreferenceKey.PAYMENT_APP_INSTANCE_ID, pid)
-                    }
-                    logger.debug(":: MainScreen Notification Flow : One Step Flow")
-                    navController.navigate(
-                        R.id.detailFragment, detailBundle
-                    )
-                }
+                navController.navigate(R.id.enterWalletPin, bundle)
             }
         }
     }
@@ -230,15 +268,11 @@ class MainActivity : AppCompatActivity() {
      */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        com.infineon.secora.wallet.PayExternalLaunch.handleIfNeeded(this, intent)
         setIntent(intent)
         logger.debug(":: onNewIntent  intent")
         handleNotificationNavigation(intent)
-        PayExternalLaunch.handleIfNeeded(this, intent)
     }
-
-    /** 当前底部 Tab 是否为 Wallet（支付开卡）容器。 */
-    fun isWalletTabVisible(): Boolean =
-        currentVisibleFragmentId == R.id.nav_host_fragment_wallet
 
     /**
      * Returns the current(visible) Fragment from the FragmentManager.
@@ -378,27 +412,45 @@ class MainActivity : AppCompatActivity() {
      */
     private fun setupDestinationChangeListener(navController: androidx.navigation.NavController?) {
         navController?.addOnDestinationChangedListener { _, destination, _ ->
+            val isLoggedIn =
+                StorageRepository.readString(PreferenceKey.EMAIL_ID).isNotEmpty()
+
             when (destination.id) {
+                R.id.loginFragment -> {
+                    binding.appBarLayout.visibility = View.VISIBLE
+                    binding.toolbar.profileIcon.visibility = View.GONE
+                    setToolbarTitle(getString(R.string.login))
+                    supportActionBar?.setDisplayHomeAsUpEnabled(false)
+                }
 
                 R.id.confirmwalletpin,
                 R.id.createwalletpin,
-                R.id.loginFragment,
                 R.id.enterWalletPin -> {
                     binding.toolbar.profileIcon.visibility = View.GONE
+                    setToolbarTitle(getString(titleFor(destination.id)))
                 }
 
                 R.id.profileFragment -> {
                     binding.toolbar.profileIcon.visibility = View.INVISIBLE
-                    binding.toolbar.toolbarTitle.text = getString(R.string.profile)
+                    setToolbarTitle(getString(R.string.profile))
+                }
+
+                R.id.termsFragment,
+                R.id.deviceListFragment,
+                R.id.cardListFragment,
+                R.id.detailFragment -> {
+                    binding.toolbar.profileIcon.visibility =
+                        if (isLoggedIn) View.VISIBLE else View.GONE
+                    setToolbarTitle(getString(titleFor(destination.id)))
+                    if (destination.id == R.id.deviceListFragment) {
+                        supportActionBar?.setDisplayHomeAsUpEnabled(false)
+                    }
                 }
 
                 else -> {
-                    val isLoggedIn =
-                        StorageRepository.readString(PreferenceKey.EMAIL_ID).isNotEmpty()
-
                     binding.toolbar.profileIcon.visibility =
                         if (isLoggedIn) View.VISIBLE else View.GONE
-                    binding.toolbar.toolbarTitle.text = getString(R.string.menu_pay)
+                    setToolbarTitle(getString(titleFor(destination.id)))
                 }
             }
             triggerWalletBiometricIfNeeded(destination.id)
@@ -407,13 +459,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 从 Fission 宿主跳入时，在 Wallet 顶层页工具栏显示「返回Demo首页」。
-     * 进入卡片列表/开卡详情等子页时隐藏，避免与 ActionBar 返回箭头重叠。
+     * When launched from the Fission host demo, shows «返回Demo首页» on wallet top-level screens.
      */
     private fun setupHostExitIfNeeded() {
-        if (!PayExternalLaunch.isHostLaunch()) {
-            return
-        }
+        if (!PayExternalLaunch.isHostLaunch()) return
 
         binding.toolbar.toolbarLeftContainer.removeAllViews()
         hostExitButton = TextView(this).apply {
@@ -426,7 +475,7 @@ class MainActivity : AppCompatActivity() {
                 resources.getDimensionPixelSize(R.dimen.dp8),
                 0
             )
-            setOnClickListener { PayExternalLaunch.exitToHost(this@MainActivity) }
+            setOnClickListener { PayExternalLaunch.finishWalletKeepingHostBle(this@MainActivity) }
         }
         binding.toolbar.toolbarLeftContainer.addView(hostExitButton)
 
@@ -440,12 +489,12 @@ class MainActivity : AppCompatActivity() {
                     return
                 }
                 if (!isWalletTabVisible()) {
-                    PayExternalLaunch.exitToHost(this@MainActivity)
+                    PayExternalLaunch.finishWalletKeepingHostBle(this@MainActivity)
                     return
                 }
                 val destinationId = navHostFragment.navController.currentDestination?.id
                 if (destinationId != null && shouldShowHostExitButton(destinationId)) {
-                    PayExternalLaunch.exitToHost(this@MainActivity)
+                    PayExternalLaunch.finishWalletKeepingHostBle(this@MainActivity)
                     return
                 }
                 isEnabled = false
@@ -469,7 +518,7 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
-    /** 按当前导航目的地（及扫描态）刷新「返回Demo首页」可见性。 */
+    /** Refreshes host «return home» visibility for the current wallet destination (and scan UI state). */
     fun refreshHostExitButton(destinationId: Int? = null) {
         if (!PayExternalLaunch.isHostLaunch()) {
             hostExitButton?.visibility = View.GONE
@@ -478,6 +527,63 @@ class MainActivity : AppCompatActivity() {
         val dest = destinationId ?: navHostFragment.navController.currentDestination?.id
         val show = dest != null && shouldShowHostExitButton(dest)
         hostExitButton?.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    fun isWalletTabVisible(): Boolean =
+        currentVisibleFragmentId == R.id.nav_host_fragment_wallet
+
+    /**
+     * Returns the default toolbar title for a navigation destination.
+     * Fragments only override it for titles that change while the fragment is already showing.
+     *
+     * @param destinationId Navigation destination id.
+     * @return String resource id of the title.
+     */
+    private fun titleFor(destinationId: Int): Int = when (destinationId) {
+        R.id.termsFragment -> R.string.title_terms_and_conditions
+        R.id.deviceListFragment -> R.string.wearables
+        R.id.cardListFragment -> R.string.wearable_title
+        R.id.detailFragment -> R.string.payment_card
+        R.id.wearableSettingFragment -> R.string.wearable_setting_title
+        else -> R.string.menu_pay
+    }
+
+    /**
+     * Single place that writes the toolbar title. Fragments call this for titles that depend
+     * on their own state (for example scanning or the add-card nickname step).
+     * Ensures the centered title is visible and the Home title is hidden.
+     *
+     * @param title Title text to show in the toolbar.
+     */
+    fun setToolbarTitle(title: String) {
+        showCenteredToolbarTitle()
+        binding.toolbar.toolbarTitle.text = title
+    }
+
+    /**
+     * Shows the centered toolbar title and hides the left-aligned Home title, without changing the title text.
+     */
+    private fun showCenteredToolbarTitle() {
+        binding.toolbar.toolbarHomeTitle.visibility = View.GONE
+        binding.toolbar.toolbarTitle.visibility = View.VISIBLE
+    }
+
+    /**
+     * Configures the toolbar title specifically for the Home screen:
+     * shows the left-aligned home title, hides the centered title, profile icon, and back navigation.
+     */
+    fun setupHomeToolbar() {
+        binding.toolbar.toolbarHomeTitle.visibility = View.VISIBLE
+        binding.toolbar.toolbarTitle.visibility = View.GONE
+        binding.toolbar.profileIcon.visibility = View.GONE
+        supportActionBar?.setDisplayHomeAsUpEnabled(false)
+    }
+
+    /**
+     * Returns true if the Home tab is currently the active visible tab.
+     */
+    fun isHomeTabActive(): Boolean {
+        return currentVisibleFragmentId == R.id.nav_host_fragment_home
     }
 
     /**
@@ -525,6 +631,22 @@ class MainActivity : AppCompatActivity() {
             else -> {
                 binding.toolbar.profileIcon.setImageResource(R.drawable.ic_user_avatar)
             }
+        }
+    }
+
+    /**
+     * Refreshes the toolbar profile icon using the latest saved user data.
+     * The icon is shown only while the user is logged in.
+     */
+    fun refreshProfileIcon() {
+        email = StorageRepository.readString(PreferenceKey.EMAIL_ID)
+        userName = StorageRepository.readString(PreferenceKey.USER_NAME)
+        profileImage = StorageRepository.readString(PreferenceKey.PROFILE_IMAGE)
+
+        val isLoggedIn = email.isNotEmpty()
+        binding.toolbar.profileIcon.visibility = if (isLoggedIn) View.VISIBLE else View.GONE
+        if (isLoggedIn) {
+            setupProfileIconImage()
         }
     }
 
@@ -578,10 +700,8 @@ class MainActivity : AppCompatActivity() {
      * Handles the "Home" menu selection.
      */
     private fun handleHomeMenuSelected() {
-        supportActionBar?.setDisplayHomeAsUpEnabled(false)
-        binding.toolbar.toolbarTitle.text = getString(R.string.menu_home)
-        binding.toolbar.profileIcon.visibility = View.GONE
         showOnly(R.id.nav_host_fragment_home)
+        setupHomeToolbar()
     }
 
     /**
@@ -590,7 +710,7 @@ class MainActivity : AppCompatActivity() {
     private fun handleHealthMenuSelected() {
         binding.toolbar.profileIcon.visibility = View.GONE
         supportActionBar?.setDisplayHomeAsUpEnabled(false)
-        binding.toolbar.toolbarTitle.text = getString(R.string.menu_health)
+        setToolbarTitle(getString(R.string.menu_health))
         showOnly(R.id.nav_host_fragment_health)
     }
 
@@ -610,7 +730,7 @@ class MainActivity : AppCompatActivity() {
         val currentDestination =
             navHostFragment.findNavController().currentDestination?.id
 
-        binding.toolbar.toolbarTitle.text = getString(R.string.menu_pay)
+        setToolbarTitle(getString(titleFor(currentDestination ?: 0)))
         val isLoggedIn =
             StorageRepository.readString(PreferenceKey.EMAIL_ID).isNotEmpty()
         if (currentDestination == R.id.confirmwalletpin ||
@@ -675,6 +795,13 @@ class MainActivity : AppCompatActivity() {
         enableBiometric = true
     }
 
+    /**
+     * Offers biometric authentication on the create-PIN or enter-PIN screen when biometrics is enabled in the build
+     * and was requested after login. The prompt is shown by the current wallet fragment and the request flag is
+     * cleared afterwards.
+     *
+     * @param destinationId The ID of the navigation destination that was opened, or null.
+     */
     private fun triggerWalletBiometricIfNeeded(destinationId: Int?) {
         if (!BuildConfig.ENABLE_BIOMETRIC) return
         if (!enableBiometric) return
@@ -705,7 +832,7 @@ class MainActivity : AppCompatActivity() {
             binding.toolbar.profileIcon.visibility = View.GONE
         } else if (currentDestination == R.id.profileFragment) {
             binding.toolbar.profileIcon.visibility = View.INVISIBLE
-            binding.toolbar.toolbarTitle.text = getString(R.string.profile)
+            setToolbarTitle(getString(R.string.profile))
         }
 
         if (isLoginFlowDestination(currentDestination)) {
@@ -803,7 +930,11 @@ class MainActivity : AppCompatActivity() {
             setDisplayShowHomeEnabled(true)
             setDisplayShowTitleEnabled(false)
         }
-        binding.toolbar.toolbarTitle.text = getString(R.string.menu_home)
+        if (isHomeTabActive()) {
+            setupHomeToolbar()
+        } else {
+            showCenteredToolbarTitle()
+        }
     }
 
     /**
@@ -887,6 +1018,37 @@ class MainActivity : AppCompatActivity() {
             }
         } catch (e: Exception) {
             logger.debug("navigateToCardListAfterFcmCardDeletedIfOnDetailForCard: ${e.message}")
+        }
+    }
+    /**
+     * After FCM card-delete scripts finish, returns to [CardListFragment] when the user is viewing
+     * that card in [com.infineon.secora.wallet.ui.fragment.TermsConditionFragment] (any tab).
+     */
+    fun navigateToCardListAfterFcmCardDeletedIfOnTermsCondition(entityId: String) {
+        if (!::navHostFragment.isInitialized) return
+        val nav = navHostFragment.navController
+        if (nav.currentDestination?.id != R.id.termsFragment) return
+
+        val viewedCardRef = StorageRepository.readString(PreferenceKey.DIGITIZATION_REFERENCE_NUMBER).trim()
+        if (viewedCardRef.isEmpty() ||
+            !viewedCardRef.equals(entityId.trim(), ignoreCase = true)
+        ) {
+            logger.debug(
+                "navigateToCardListAfterFcmCardDeletedIfOnTermsCondition: " +
+                    "detail open for ref=$viewedCardRef, notification ref=$entityId; no navigation"
+            )
+            return
+        }
+        CardListFragment.shouldForceApiRefresh = true
+        showLoading(false, "")
+        try {
+            if (!nav.popBackStack(R.id.cardListFragment, false)) {
+                logger.debug("navigateToCardListAfterFcmCardDeletedIfOnTermsCondition: popBackStack returned false")
+            } else {
+                logger.debug("navigateToCardListAfterFcmCardDeletedIfOnTermsCondition: popped to card list")
+            }
+        } catch (e: Exception) {
+            logger.debug("navigateToCardListAfterFcmCardDeletedIfOnTermsCondition: ${e.message}")
         }
     }
 
@@ -1044,6 +1206,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Shows or hides the full-screen loading overlay. Hiding is ignored while the FCM secure flow holds the loader.
+     * Showing the overlay also blurs the background, disables the back button and hides the keyboard.
+     *
+     * @param show true to show the loader, false to hide it.
+     * @param message Text for the loader, an empty string uses the default please-wait text.
+     */
     fun showLoading(show: Boolean, message: String) {
         if (!show && FcmSecureFlowCoordinator.isLoaderHoldActive()) {
             logger.debug("Ignoring loader dismiss; FCM secure flow owns the loader")
@@ -1224,14 +1393,6 @@ class MainActivity : AppCompatActivity() {
         // Track current visible fragment
         currentVisibleFragmentId = fragmentId
 
-        // Call refresh method ONLY when HomeFragment is being shown
-        if (fragmentId == R.id.nav_host_fragment_home) {
-            val homeNavHost =
-                supportFragmentManager.findFragmentById(R.id.nav_host_fragment_home) as? NavHostFragment
-            val homeFragment =
-                homeNavHost?.childFragmentManager?.fragments?.firstOrNull() as? HomeFragment
-            homeFragment?.refreshProfileIcon()
-        }
     }
 
     /**
@@ -1297,15 +1458,58 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
+     * Locks the wallet again when the app was in the background for [WalletLock.RELOCK_AFTER_MS] or more: the wallet
+     * tab shows the wallet PIN screen, which goes back to the previous screen once the PIN or biometrics are entered.
+     * Nothing happens when nobody is logged in or a login or wallet PIN screen is already shown.
+     */
+    private fun relockWalletIfAway() {
+        if (!WalletLock.consumeRelockNeeded()) return
+        if (Utils.isUserNotLoggedIn() || StorageRepository.readString(PreferenceKey.WALLET_PIN).isEmpty()) return
+        if (!::navHostFragment.isInitialized) return
+        val navController = navHostFragment.findNavController()
+        val unlockScreens = setOf(
+            R.id.loginFragment,
+            R.id.createwalletpin,
+            R.id.confirmwalletpin,
+            R.id.enterWalletPin
+        )
+        if (navController.currentDestination?.id in unlockScreens) return
+        logger.debug(":: Wallet locked again after the background")
+        navController.navigate(R.id.enterWalletPin, Bundle().apply { putBoolean(BundleKey.WALLET_RELOCK, true) })
+    }
+
+    /**
      * onResume(): Updates the profile icon based on user data.
      *
      */
     override fun onResume() {
         super.onResume()
+        relockWalletIfAway()
+        // Always read the latest profile details before any early return
         userName = StorageRepository.readString(PreferenceKey.USER_NAME)
         profileImage = StorageRepository.readString(PreferenceKey.PROFILE_IMAGE)
         email = StorageRepository.readString(PreferenceKey.EMAIL_ID)
-        if (email.isEmpty()) {
+
+        if (isHomeTabActive()) {
+            setupHomeToolbar()
+            return
+        }
+        if (currentVisibleFragmentId == R.id.nav_host_fragment_health) {
+            setToolbarTitle(getString(R.string.menu_health))
+            binding.toolbar.profileIcon.visibility = View.GONE
+            return
+        }
+
+        val currentDestination =
+            navHostFragment.findNavController().currentDestination?.id
+        showCenteredToolbarTitle()
+        val isPinOrLogin = currentDestination == R.id.confirmwalletpin ||
+            currentDestination == R.id.createwalletpin ||
+            currentDestination == R.id.loginFragment ||
+            currentDestination == R.id.enterWalletPin ||
+            currentDestination == R.id.oemFragment
+
+        if (email.isEmpty() || isPinOrLogin) {
             binding.toolbar.profileIcon.visibility = View.GONE
             return
         }

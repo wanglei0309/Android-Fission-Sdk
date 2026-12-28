@@ -10,7 +10,7 @@ package com.infineon.secora.wallet.models
 
 /**
  * A sealed class representing different types of items that can appear
- * in a transaction list â€” either a header or a transaction item.
+ * in a transaction list ¡ª either a header or a transaction item.
  *
  * This design allows the list to contain multiple view types
  * while ensuring exhaustive handling in `when` expressions.

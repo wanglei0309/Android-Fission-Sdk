@@ -32,9 +32,9 @@ public class App extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        com.szfission.wear.demo.pay.ChipEnvironment.initialize(this);
         // 支付模块依赖的全局上下文 / Amplify / MSAL 等，宿主 Application 启动时初始化一次
         MyApplication.initialize(this);
-        PayHostFssBridge.register();
         SharedPreferencesUtil.getInstance().init(this);
 //        FissionSdk.getInstance().initSdk(this);
         x.Ext.init(this);
@@ -52,6 +52,8 @@ public class App extends Application {
 
         FissionSdkBleManage.getInstance().initFissionSdk(this);
         FissionSdkBleManage.getInstance().setDebug(true);
+        // initFissionSdk 会清空指令监听，上电结果监听必须在它之后注册。
+        PayHostFssBridge.register(this);
 
         LogUtils.getConfig().setConsoleSwitch(true);
         LogUtils.getConfig().setLog2FileSwitch(true);

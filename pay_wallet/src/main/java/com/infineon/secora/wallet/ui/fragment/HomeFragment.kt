@@ -16,16 +16,11 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
-import com.bumptech.glide.Glide
 import com.infineon.secora.wallet.R
-import com.infineon.secora.wallet.data.local.StorageRepository
-import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import com.infineon.secora.wallet.databinding.FragmentMainHomeBinding
 import com.infineon.secora.wallet.logger.ApplicationLogger
 import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
 import com.infineon.secora.wallet.ui.home.MainActivity
-import com.infineon.secora.wallet.utils.StringUtils.isEmptyString
 
 /**
  * HomeFragment is used to show the home screen
@@ -34,10 +29,6 @@ class HomeFragment : BaseFragment() {
 
     private val logger: ApplicationLogger = getApplicationLogger(this::class.java.simpleName)
     private lateinit var binding: FragmentMainHomeBinding
-
-    private var userName: String = ""
-    private var profileImage: String = ""
-    private var email: String = ""
 
     /**
      * Called to create and return the view hierarchy associated with the HomeFragment.
@@ -52,52 +43,11 @@ class HomeFragment : BaseFragment() {
         savedInstanceState: Bundle?
     ): View {
         binding = FragmentMainHomeBinding.inflate(inflater, container, false)
-
         val context = requireContext()
-        val activity = requireActivity() as MainActivity
-
-        userName = StorageRepository.readString(PreferenceKey.USER_NAME)
-        profileImage = StorageRepository.readString(PreferenceKey.PROFILE_IMAGE)
-        email = StorageRepository.readString(PreferenceKey.EMAIL_ID)
         binding.btnReadMore.setOnClickListener {
             statusDialog(context, getString(R.string.read_more_toast))
         }
-        (activity).binding.toolbar.toolbarTitle.text = getString(R.string.menu_home)
 
-        when {
-            !isEmptyString(email) && isEmptyString(userName)
-                && isEmptyString(profileImage) -> {
-                binding.ivProfile.setImageBitmap(
-                    activity.createInitialsDrawable(email)
-                )
-            }
-
-            !isEmptyString(userName) && isEmptyString(profileImage) -> {
-                binding.ivProfile.setImageBitmap(
-                    activity.createInitialsDrawable(userName)
-                )
-            }
-
-            !isEmptyString(profileImage) -> {
-                val uriString = profileImage
-
-                if (uriString.isNotEmpty()) {
-                    try {
-                        val savedUri = uriString.toUri()
-                        Glide.with(requireActivity())
-                            .load(savedUri)
-                            .circleCrop()
-                            .into(binding.ivProfile)
-                    } catch (e: Exception) {
-                        logger.noStackTraceLog("onCreateView ", e)
-                    }
-                }
-            }
-
-            else -> {
-                binding.ivProfile.setImageResource(R.drawable.ic_user_avatar)
-            }
-        }
         return binding.root
     }
 
@@ -109,68 +59,37 @@ class HomeFragment : BaseFragment() {
      */
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        (requireActivity() as MainActivity).binding.toolbar.toolbarTitle.text =
-            getString(R.string.menu_home)
-        (requireActivity() as MainActivity).binding.toolbar.profileIcon.visibility = View.GONE
-        refreshProfileIcon()
+        requestNotificationPermission()
     }
 
     /**
-     * refreshProfileIcon(): Refreshes the profile icon.
+     * Hides the profile icon and ensures Home toolbar styling when the fragment resumes,
+     * but only if the Home tab is currently the active tab.
      */
-    fun refreshProfileIcon() {
-        val activity = requireActivity() as MainActivity
-        userName = StorageRepository.readString(PreferenceKey.USER_NAME)
-        profileImage = StorageRepository.readString(PreferenceKey.PROFILE_IMAGE)
-        email = StorageRepository.readString(PreferenceKey.EMAIL_ID)
-        binding.ivProfile.setImageDrawable(null)
+    override fun onResume() {
+        super.onResume()
+        val mainActivity = requireActivity() as? MainActivity
+        if (mainActivity?.isHomeTabActive() == true) {
+            mainActivity.setupHomeToolbar()
+        }
+    }
 
-        if (ContextCompat.checkSelfPermission(
+    /**
+     * Requests notification permission on Android 13 and above
+     * if the permission has not already been granted.
+     */
+    private fun requestNotificationPermission() {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
                 requireContext(),
                 android.Manifest.permission.POST_NOTIFICATIONS
-            )
-            != PackageManager.PERMISSION_GRANTED
+            ) != PackageManager.PERMISSION_GRANTED
         ) {
             ActivityCompat.requestPermissions(
                 requireActivity(),
                 arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
                 1001
             )
-        }
-
-        when {
-            !isEmptyString(email) && isEmptyString(userName)
-                && isEmptyString(profileImage) -> {
-                binding.ivProfile.setImageBitmap(
-                    activity.createInitialsDrawable(email)
-                )
-            }
-
-            !isEmptyString(userName) && isEmptyString(profileImage) -> {
-                binding.ivProfile.setImageBitmap(
-                    activity.createInitialsDrawable(userName)
-                )
-            }
-
-            !isEmptyString(profileImage) -> {
-                val uriString = StorageRepository.readString(PreferenceKey.PROFILE_IMAGE)
-
-                if (uriString.isNotEmpty()) {
-                    try {
-                        val savedUri = uriString.toUri()
-                        Glide.with(requireActivity())
-                            .load(savedUri)
-                            .circleCrop()
-                            .into(binding.ivProfile)
-                    } catch (e: Exception) {
-                        logger.noStackTraceLog("refreshProfileIcon ", e)
-                    }
-                }
-            }
-
-            else -> {
-                binding.ivProfile.setImageResource(R.drawable.ic_user_avatar)
-            }
         }
     }
 }

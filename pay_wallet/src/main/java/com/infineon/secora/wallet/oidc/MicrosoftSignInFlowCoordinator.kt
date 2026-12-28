@@ -3,6 +3,9 @@
 // SPDX-License-Identifier: MIT
 
 /**
+ * Description: MicrosoftSignInFlowCoordinator.kt coordinates the Microsoft sign-in flow with the Microsoft
+ * Authentication Library (MSAL) in single account mode.
+ *
  * Coordinates the Microsoft Sign-In authentication flow using the Microsoft Authentication Library (MSAL).
  *
  * Responsibilities:
@@ -60,7 +63,6 @@ object MicrosoftSignInFlowCoordinator {
                 }
 
                 override fun onError(exception: MsalException) {
-                    exception.printStackTrace()
                     logger.debug("Microsoft ::  init : onError ${exception.message}")
                 }
             }
@@ -143,7 +145,6 @@ object MicrosoftSignInFlowCoordinator {
             }
 
             override fun onError(exception: MsalException) {
-                exception.printStackTrace()
                 logger.debug("Microsoft :: login : onError : ${exception.message}")
                 onFailure(exception.message)
             }

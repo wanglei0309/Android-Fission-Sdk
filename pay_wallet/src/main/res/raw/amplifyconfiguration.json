@@ -9,8 +9,8 @@
         },
         "CognitoUserPool": {
           "Default": {
-            "PoolId": "eu-central-1_XARwcKQgK",
-            "AppClientId": "1gsvi3bvto5omrggm2oa8tmakq",
+            "PoolId": "eu-central-1_NWNq0dw8s",
+            "AppClientId": "3psrtp2cu3b659at7te9ni7o98",
             "Region": "eu-central-1"
           }
         },

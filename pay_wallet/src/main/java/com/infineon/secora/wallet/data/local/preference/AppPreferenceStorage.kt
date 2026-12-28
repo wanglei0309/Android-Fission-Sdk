@@ -11,8 +11,6 @@ package com.infineon.secora.wallet.data.local.preference
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKeys
 import com.infineon.secora.wallet.client.operations.common.logger.Logger
 
 class AppPreferenceStorage private constructor() {
@@ -47,23 +45,16 @@ class AppPreferenceStorage private constructor() {
         }
 
         /**
-         * Retrieves an instance of [androidx.security.crypto.EncryptedSharedPreferences] for secure key-value storage.
+         * Opens the encrypted app preferences. Files written by earlier releases are read in place.
          *
          * @param context The application context used to access storage and cryptographic keys.
-         * @param file The name of the preference file.
          * @return A secured instance of [android.content.SharedPreferences].
          * @throws IllegalStateException If there's an error creating encrypted preferences.
          */
         @Throws(IllegalStateException::class)
         private fun getEncryptedSharePreference(context: Context): SharedPreferences {
             try {
-                return EncryptedSharedPreferences.create(
-                    PREFS_NAME,
-                    MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC),
-                    context,
-                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-                )
+                return TinkEncryptedPreferences.create(context, PREFS_NAME)
             } catch (e: Exception) {
                 throw IllegalStateException(e.message, e)
             }

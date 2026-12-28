@@ -12,10 +12,10 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
-import com.infineon.secora.wallet.R
 import com.infineon.secora.wallet.client.data.models.common.AuthenticationMethod
 import com.infineon.secora.wallet.databinding.ItemAuthMethodBinding
 import com.infineon.secora.wallet.utils.IDVType
+import com.infineon.secora.wallet.utils.helper.AppToAppAuthHelper
 
 /**
  * Adapter class for displaying a list of cards in a RecyclerView.
@@ -56,13 +56,21 @@ class AuthMethodAdapter(
         position: Int
     ) {
         val cardData = authenticationMethods[position]
-        if (cardData.type.equals(IDVType.EMV_3DS.idvType)) {
-            holder.binding.tvMethodName.text = cardData.type
+
+        holder.binding.tvMethodName.text = cardData.type
+        if (cardData.key.equals(IDVType.EMV_3DS.idvType)
+            || cardData.key.equals(IDVType.APP_TO_APP.idvType)) {
             holder.binding.tvMethodNumber.visibility = View.GONE
+        } else if (cardData.key.equals(IDVType.APP_TO_WEB.idvType)){
+            val config = AppToAppAuthHelper.getConfig(cardData.value)
+            if (config != null) {
+                holder.binding.tvMethodNumber.visibility = View.VISIBLE
+                holder.binding.tvMethodNumber.text = config.source
+            } else {
+                holder.binding.tvMethodNumber.visibility = View.GONE
+            }
         } else {
-            holder.binding.tvMethodNumber.visibility = View.VISIBLE
-            holder.binding.tvMethodName.text = holder.itemView.context.getString(R.string.text_card_info_type, cardData.type)
-            holder.binding.tvMethodNumber.text = holder.itemView.context.getString(R.string.text_card_info_value, cardData.value)
+            holder.binding.tvMethodNumber.text = cardData.value
         }
         setupClickListeners(holder, position)
     }

@@ -2,6 +2,11 @@
 //
 // SPDX-License-Identifier: MIT
 
+/**
+ * Description: WearablePasscodeStep.kt lists the steps of the wearable payment passcode flows (setup, verify and
+ * change). Each step holds the string resources for its screen and whether it collects a new passcode, so one fragment
+ * can show all of them.
+ **/
 package com.infineon.secora.wallet.ui.fragment
 
 import androidx.annotation.StringRes
@@ -43,7 +48,7 @@ enum class WearablePasscodeStep(
 
     /** UC-02: verify the passcode to unlock payments. */
     VERIFY(
-        R.string.wearable_passcode_verify_title,
+        R.string.wearable_passcode_verify_action,
         R.string.wearable_passcode_verify_message,
         R.string.wearable_passcode_verify_action,
         collectsNewPasscode = false
@@ -53,13 +58,13 @@ enum class WearablePasscodeStep(
     CHANGE_CURRENT(
         R.string.wearable_passcode_change_current_title,
         R.string.wearable_passcode_change_current_message,
-        R.string.wearable_passcode_continue,
+        R.string.text_confirm,
         collectsNewPasscode = false
     ),
 
-    /** UC-07 second screen: choose the replacement. */
+    /** UC-07 second screen: choose the replacement. It has the same heading as the setup screen. */
     CHANGE_NEW(
-        R.string.wearable_passcode_change_new_title,
+        R.string.wearable_passcode_setup_title,
         R.string.wearable_passcode_change_new_message,
         R.string.wearable_passcode_continue,
         collectsNewPasscode = true
@@ -77,5 +82,5 @@ enum class WearablePasscodeStep(
      * `true` when this step talks to the secure element rather than just advancing the flow.
      */
     val sendsCommand: Boolean
-        get() = this == CONFIRM_SETUP || this == VERIFY || this == CHANGE_CONFIRM
+        get() = this == CONFIRM_SETUP || this == VERIFY || this == CHANGE_CURRENT || this == CHANGE_CONFIRM
 }

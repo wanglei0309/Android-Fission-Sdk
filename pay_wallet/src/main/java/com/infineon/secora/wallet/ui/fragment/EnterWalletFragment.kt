@@ -15,11 +15,13 @@ import android.os.Handler
 import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
+import android.view.View.VISIBLE
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.OnBackPressedCallback
 import com.infineon.secora.wallet.R
 import com.infineon.secora.wallet.data.local.StorageRepository
+import com.infineon.secora.wallet.data.local.WalletPinAttempts
 import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import com.infineon.secora.wallet.databinding.FragmentWalletPinBinding
 import com.infineon.secora.wallet.logger.ApplicationLogger
@@ -108,8 +110,20 @@ class EnterWalletFragment : BaseFragment() {
     fun promptBiometricIfWalletPinExists() {
 //        val walletPin = StorageRepository.readString(PreferenceKey.WALLET_PIN)
 //        if (walletPin.isNotEmpty()) {
-            bioMetric(requireContext())
+            bioMetric(requireContext(),  onAuthenticationCancelled = {
+                showBiometricRetryMsg()
+            })
         //}
+    }
+
+    /**
+     * Shows the 'authentication required' message and the retry button, and hides the keyboard. It is called when
+     * the biometric prompt is cancelled.
+     */
+    private fun showBiometricRetryMsg(){
+        hideKeyboard(binding.root)
+        binding.tvAuthRequire.visibility = VISIBLE
+        binding.btnRetry.visibility = VISIBLE
     }
 
     /**
@@ -117,6 +131,11 @@ class EnterWalletFragment : BaseFragment() {
      * If entered pin is correct then navigate to device list fragment
      */
     private fun initListeners() {
+        binding.btnRetry.setOnClickListener {
+            bioMetric(requireContext(), onAuthenticationCancelled = {
+                showBiometricRetryMsg()
+            })
+        }
         binding.btnPin.setOnClickListener {
             if (!isNetworkAvailable(requireContext())) {
                 confirmDataDialog(getString(R.string.data_enable))
@@ -135,28 +154,50 @@ class EnterWalletFragment : BaseFragment() {
             imm.showSoftInput(binding.etBox3, InputMethodManager.SHOW_IMPLICIT)
             imm.showSoftInput(binding.etBox4, InputMethodManager.SHOW_IMPLICIT)
 
-            val walletPin = StorageRepository.readString(PreferenceKey.WALLET_PIN)
-            when (conformOtp) {
-                "" -> {
-                    showToast(resources.getString(R.string.text_empty_wallet_pin))
-                }
-
-                walletPin -> {
-                    Handler(Looper.getMainLooper()).post {
-                        handleNavigation()
-                    }
-                }
-
-                else -> {
-                    binding.etBox1.setText("")
-                    binding.etBox2.setText("")
-                    binding.etBox3.setText("")
-                    binding.etBox4.setText("")
-                    showToast(resources.getString(R.string.incorrect_wallet_pin))
-                }
+            if (conformOtp.isEmpty()) {
+                showToast(resources.getString(R.string.text_empty_wallet_pin))
+                return@setOnClickListener
             }
+            val walletPin = StorageRepository.readString(PreferenceKey.WALLET_PIN)
+            handlePinResult(WalletPinAttempts.check(conformOtp, walletPin))
         }
     }
+
+    /**
+     * Opens the wallet for a correct PIN; otherwise clears the boxes and tells the user how many attempts are left,
+     * how long the PIN screen is locked, or, after too many wrong PINs, logs the user out.
+     *
+     * @param result The result of the PIN check.
+     */
+    private fun handlePinResult(result: WalletPinAttempts.Result) {
+        if (result == WalletPinAttempts.Result.Correct) {
+            Handler(Looper.getMainLooper()).post {
+                handleNavigation()
+            }
+            return
+        }
+        binding.etBox1.setText("")
+        binding.etBox2.setText("")
+        binding.etBox3.setText("")
+        binding.etBox4.setText("")
+        when (result) {
+            is WalletPinAttempts.Result.Wrong ->
+                showToast(getString(R.string.wallet_pin_attempts_left, result.attemptsLeft))
+
+            is WalletPinAttempts.Result.Locked ->
+                showToast(getString(R.string.wallet_pin_locked, secondsOf(result.waitMs)))
+
+            WalletPinAttempts.Result.Exceeded -> {
+                logger.debug("Wallet PIN: too many wrong attempts, logging out")
+                navigateToLoginScreen(getString(R.string.wallet_pin_too_many_attempts))
+            }
+
+            WalletPinAttempts.Result.Correct -> Unit
+        }
+    }
+
+    /** Whole seconds of [millis], rounded up so that a wait never shows as 0 seconds. */
+    private fun secondsOf(millis: Long): Long = (millis + 999) / 1000
 
     /**
      * setupEdit method is used to set the transformation method for edit text

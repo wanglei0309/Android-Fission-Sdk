@@ -27,6 +27,9 @@ android {
         buildConfigField 'boolean', 'ADD_DUMMY_CARD', 'false'
         buildConfigField 'boolean', 'ENABLE_FUNDING_ACCOUNT_INFO', 'true'
         buildConfigField 'boolean', 'ENABLE_NFC', 'true'
+        buildConfigField 'boolean', 'SCREEN_RECORDING', 'false'
+        // 联调：手表 AT+PIN:3 验密时跳过 SDK 佩戴检测（视为 on-body）；量产前改回 false
+        buildConfigField 'boolean', 'SKIP_WEAR_DETECTION_ON_WATCH_PIN_VERIFY', 'true'
     }
 
     buildFeatures {
@@ -62,8 +65,8 @@ android {
 
 repositories {
     // 钱包 aar 走 flatDir 而不是 files()：库模块里 files() 形式的 aar 不会传递给宿主 app
-    // Doc 工程无 :secora_wearable 源码模块，fissionsdk 从 app/libs 以 compileOnly 引用
-    flatDir { dirs 'libs', '../app/libs' }
+    // Fission 宿主包与厂商 AAR 均从交付目录解析。
+    flatDir { dirs 'libs', '../sdk/payment-sdk-2.4.7/fission', '../sdk/payment-sdk-2.4.7/layered' }
 }
 
 // 登录相关依赖（credentials / MSAL / Amplify）会把 AndroidX 拉到要求 AGP 8.9 的版本，
@@ -86,8 +89,11 @@ configurations.all {
 dependencies {
     // 发卡后端中间件，英飞凌只提供 aar（含卡号录入界面等资源，必须完整打包）
     api(name: 'secora-wallet-sdk2.4.7', ext: 'aar')
-    // Doc 交付工程：设备侧 SDK 由宿主 app 提供 aar，此处仅 compileOnly 供编译
-    compileOnly(name: 'fissionsdk_v2-release-v2.4.7', ext: 'aar')
+    // Fission 由宿主提供；厂商 Wearable 和 BLE 同时用于编译和运行。
+    compileOnly(name: 'fissionsdk_v2-release-v2.4.7-host', ext: 'aar')
+    // iwearable is embedded in the host bundle.
+    api(name: 'secora-wearable-sdk2.4.7', ext: 'aar')
+    api(name: 'secora-ble-sdk2.4.7', ext: 'aar')
 
     // 版本比英飞凌原工程略低：他们用 AGP 8.13，本工程是 8.5.2，
     // 更高版本的 AndroidX 构件带有 minAgpVersion 元数据，会直接拒绝构建。
@@ -104,7 +110,10 @@ dependencies {
     implementation 'androidx.viewpager2:viewpager2:1.1.0'
     implementation 'androidx.biometric:biometric:1.1.0'
     implementation 'androidx.security:security-crypto:1.0.0'
+    implementation 'com.google.crypto.tink:tink-android:1.13.0'
+    implementation 'net.zetetic:sqlcipher-android:4.13.0'
     implementation 'androidx.webkit:webkit:1.11.0'
+    implementation 'com.google.android.play:integrity:1.4.0'
 
     implementation 'androidx.room:room-runtime:2.6.1'
     implementation 'androidx.room:room-ktx:2.6.1'

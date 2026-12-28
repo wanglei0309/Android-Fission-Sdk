@@ -1,0 +1,17 @@
+<!--
+  SPDX-FileCopyrightText: 2026 Infineon Technologies AG
+
+  SPDX-License-Identifier: MIT
+
+  Description: ic_close_cancel.xml defines the close and cancel vector icon (19dp).
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="19dp"
+    android:height="19dp"
+    android:viewportWidth="19"
+    android:viewportHeight="19">
+  <path
+      android:pathData="M1.061,0L9.311,8.25L17.561,0L18.621,1.061L10.371,9.311L18.621,17.561L17.561,18.621L9.311,10.371L1.061,18.621L0,17.561L8.25,9.311L0,1.061L1.061,0Z"
+      android:fillColor="#1D1D1D"
+      android:fillType="evenOdd"/>
+</vector>

@@ -9,6 +9,7 @@ package com.infineon.secora.wallet.utils.helper
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Color
 import android.text.Editable
 import android.text.InputFilter
 import android.text.TextWatcher
@@ -23,6 +24,8 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ProgressBar
+import androidx.annotation.ColorInt
+import androidx.core.graphics.toColorInt
 import com.infineon.secora.wallet.R
 
 object UIHelper {
@@ -121,7 +124,7 @@ object UIHelper {
 
         allBoxes.forEach { box ->
             setupBoxProperties(box)
-            setupBoxClickAndTouch(box, allBoxes)
+            setupBoxClickAndTouch(box)
             setupTextChangeListener(box, allBoxes)
             setupKeyListener(box, allBoxes)
         }
@@ -141,14 +144,11 @@ object UIHelper {
     /**
      * Sets click and touch behavior to focus the first empty box.
      */
-    private fun setupBoxClickAndTouch(box: EditText, allBoxes: List<EditText>) {
-        val focusToFirstEmpty = {
-            val target = allBoxes.firstOrNull { it.text.isNullOrEmpty() } ?: allBoxes.last()
-            target.requestFocus()
-            target.setSelection(target.text.length)
+    private fun setupBoxClickAndTouch(box: EditText) {
+        box.setOnClickListener {
+            box.requestFocus()
+            box.setSelection(box.text.length)
         }
-
-        box.setOnClickListener { focusToFirstEmpty() }
     }
 
     /**
@@ -156,17 +156,28 @@ object UIHelper {
      */
     private fun setupTextChangeListener(box: EditText, allBoxes: List<EditText>) {
         box.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) =
-                Unit
 
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun beforeTextChanged(
+                s: CharSequence?,
+                start: Int,
+                count: Int,
+                after: Int
+            ) = Unit
+
+            override fun onTextChanged(
+                s: CharSequence?,
+                start: Int,
+                before: Int,
+                count: Int
+            ) = Unit
 
             override fun afterTextChanged(s: Editable?) {
                 if (s.isNullOrEmpty()) return
 
-                val nextBox = allBoxes.firstOrNull { it.text.isNullOrEmpty() }
-                if (nextBox != null) {
-                    nextBox.requestFocus()
+                val currentIndex = allBoxes.indexOf(box)
+
+                if (currentIndex < allBoxes.lastIndex) {
+                    allBoxes[currentIndex + 1].requestFocus()
                 } else {
                     hideKeyboard(box)
                 }
@@ -178,16 +189,23 @@ object UIHelper {
      * Handles backspace navigation in OTP input.
      */
     private fun setupKeyListener(box: EditText, allBoxes: List<EditText>) {
-        box.setOnKeyListener { v, keyCode, event ->
-            if (keyCode == KeyEvent.KEYCODE_DEL && event.action == KeyEvent.ACTION_DOWN) {
-                val lastFilled = allBoxes.lastOrNull { !it.text.isNullOrEmpty() }
-                lastFilled?.apply {
-                    setText("")
-                    requestFocus()
-                    if (allBoxes.all { it.text.isNullOrEmpty() }) {
-                        hideKeyboard(v)
-                    }
+        box.setOnKeyListener { _, keyCode, event ->
+
+            if (keyCode == KeyEvent.KEYCODE_DEL &&
+                event.action == KeyEvent.ACTION_DOWN
+            ) {
+                val currentIndex = allBoxes.indexOf(box)
+
+                if (!box.text.isNullOrEmpty()) {
+                    // Delete the digit from the box currently being edited.
+                    box.text.clear()
+                } else if (currentIndex > 0) {
+                    // Current box is empty, move to previous box and clear it.
+                    val previousBox = allBoxes[currentIndex - 1]
+                    previousBox.requestFocus()
+                    previousBox.text.clear()
                 }
+
                 return@setOnKeyListener true
             }
             false
@@ -272,4 +290,49 @@ object UIHelper {
             })
         }
     }
+
+    /**
+     * Safely converts a nullable hex color String to a color [Int], returning null if invalid or missing.
+     *
+     * Prepends '#' if missing (e.g., "FF0000" becomes "#FF0000").
+     *
+     * @receiver Nullable string representing a color.
+     * @return Parsed color integer or null on failure.
+     */
+    @ColorInt
+    internal fun String?.toColorIntOrNull(): Int? {
+        val trimmed = this?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val hex = if (trimmed.startsWith("#")) trimmed else "#$trimmed"
+        return runCatching { hex.toColorInt() }.getOrNull()
+    }
+
+    /**
+     * Safely converts a nullable hex color String to a color [Int].
+     *
+     * Prepends '#' if missing (e.g., "FF0000" becomes "#FF0000").
+     * Returns [default] (Color.WHITE by default) if the string is null, empty, blank, or invalid.
+     *
+     * @receiver Nullable string representing a color (e.g., "#FF0000" or "FF0000").
+     * @param default Fallback color integer returned when string is empty or parsing fails.
+     * @return Parsed color integer or [default] on failure.
+     */
+    @ColorInt
+    fun String?.toSafeColor(@ColorInt default: Int = Color.WHITE): Int =
+        toColorIntOrNull() ?: default
+
+    /**
+     * Resolves text color for card display by prioritizing label color over foreground color.
+     * Falls back to [default] (Color.WHITE by default) if both colors are missing or invalid.
+     *
+     * @param labelColor Color hex string for card label.
+     * @param foregroundColor Color hex string for card foreground.
+     * @param default Fallback color integer returned when parsing fails or colors are missing.
+     * @return Resolved color integer.
+     */
+    @ColorInt
+    fun resolveCardTextColor(
+        labelColor: String?,
+        foregroundColor: String?,
+        @ColorInt default: Int = Color.WHITE
+    ): Int = labelColor.toColorIntOrNull() ?: foregroundColor.toColorIntOrNull() ?: default
 }

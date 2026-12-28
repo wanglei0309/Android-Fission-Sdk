@@ -9,8 +9,6 @@
 package com.infineon.secora.wallet.ui.fragment
 
 import android.os.Bundle
-import android.text.method.HideReturnsTransformationMethod
-import android.text.method.PasswordTransformationMethod
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -23,6 +21,7 @@ import com.infineon.secora.wallet.oidc.OIDCFLowHelper.validateEmailCredentials
 import com.infineon.secora.wallet.oidc.OIDCFLowHelper.validateInput
 import com.infineon.secora.wallet.ui.home.MainActivity
 import com.infineon.secora.wallet.utils.constants.BundleKey
+import com.infineon.secora.wallet.utils.helper.PasswordVisibilityHelper
 
 class RegisterFragment : BaseFragment() {
     private lateinit var binding: FragmentRegisterBinding
@@ -61,6 +60,10 @@ class RegisterFragment : BaseFragment() {
         activity.binding.toolbar.profileIcon.visibility = View.GONE
     }
 
+    /**
+     * Sets up the click listeners of the screen. These handle registering, going back to login, toggling password
+     * visibility and showing the password requirements.
+     */
     private fun initListeners() {
 
         binding.btnRegister.setOnClickListener {
@@ -164,23 +167,7 @@ class RegisterFragment : BaseFragment() {
      * the visibility icon while preserving the cursor position.
      */
     private fun handleRegisterPasswordVisibilityToggle() {
-
-        isPasswordVisible = !isPasswordVisible
-
-        if (isPasswordVisible) {
-            binding.etRegisterPassword.transformationMethod =
-                HideReturnsTransformationMethod.getInstance()
-            binding.ivRegisterToggleEye.setImageResource(R.drawable.eye_open)
-        } else {
-            binding.etRegisterPassword.transformationMethod =
-                PasswordTransformationMethod.getInstance()
-            binding.ivRegisterToggleEye.setImageResource(R.drawable.eye_slash)
-        }
-
-        // Keep cursor at end
-        binding.etRegisterPassword.setSelection(
-            binding.etRegisterPassword.text?.length ?: 0
-        )
+        PasswordVisibilityHelper.toggle(binding.etRegisterPassword, binding.ivRegisterToggleEye)
     }
 
     /**
@@ -188,23 +175,7 @@ class RegisterFragment : BaseFragment() {
      * the visibility icon while preserving the cursor position.
      */
     private fun handleRegisterRepeatPasswordVisibilityToggle() {
-
-        isPasswordVisible = !isPasswordVisible
-
-        if (isPasswordVisible) {
-            binding.etRepeatPassword.transformationMethod =
-                HideReturnsTransformationMethod.getInstance()
-            binding.ivRepeatPwdToggleEye.setImageResource(R.drawable.eye_open)
-        } else {
-            binding.etRepeatPassword.transformationMethod =
-                PasswordTransformationMethod.getInstance()
-            binding.ivRepeatPwdToggleEye.setImageResource(R.drawable.eye_slash)
-        }
-
-        // Keep cursor at end
-        binding.etRepeatPassword.setSelection(
-            binding.etRepeatPassword.text?.length ?: 0
-        )
+        PasswordVisibilityHelper.toggle(binding.etRepeatPassword, binding.ivRepeatPwdToggleEye)
     }
 
 }

@@ -56,11 +56,17 @@ object GoogleSignInFlowCoordinator {
      * upon successful authentication.
      *
      * @param context Activity or application context used for credential requests.
+     * @param nonce When supplied, bound to the Google ID token request as its `nonce` — pass the
+     *   same attestation challenge used for Play Integrity/Keystore attestation (see
+     *   [com.infineon.secora.wallet.domain.walletsdk.WalletRepository.fetchAttestationChallenge])
+     *   so the returned ID token is provably tied to this device's attestation.
+     *   Omit only if a challenge could not be fetched.
      * @param onSuccess Invoked with the authenticated user's email address.
      * @param onFailure Invoked when sign-in fails or is cancelled.
      */
     fun loginWithGoogle(
         context: Context,
+        nonce: String? = null,
         onSuccess: (String) -> Unit,
         onFailure: (String?) -> Unit
     ) {
@@ -71,6 +77,7 @@ object GoogleSignInFlowCoordinator {
             .setServerClientId(
                 context.getString(R.string.default_web_client_id)
             )
+            .apply { nonce?.takeIf { it.isNotBlank() }?.let { setNonce(it) } }
             .build()
 
         val request = GetCredentialRequest.Builder()
@@ -122,7 +129,6 @@ object GoogleSignInFlowCoordinator {
                 GoogleIdTokenCredential.createFrom(credential.data)
 
             val idToken = googleCredential.idToken
-
 
             StorageRepository.saveString(
                 PreferenceKey.JWT_TOKEN,

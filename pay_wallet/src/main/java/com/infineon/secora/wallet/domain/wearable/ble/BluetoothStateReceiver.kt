@@ -19,6 +19,7 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.core.os.BundleCompat
 import com.infineon.secora.wallet.PayExternalLaunch
+import com.infineon.secora.wallet.PaySharedSecoraBridge
 import com.infineon.secora.wallet.data.local.StorageRepository
 import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
@@ -28,10 +29,10 @@ import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicat
  * and disconnection events and updates the [BluetoothStateManager].
  *
  * It listens specifically for:
- * - [BluetoothDevice.ACTION_ACL_CONNECTED] ‚Üí A Bluetooth device has connected.
- * - [BluetoothDevice.ACTION_ACL_DISCONNECTED] ‚Üí A Bluetooth device has disconnected.
+ * - [BluetoothDevice.ACTION_ACL_CONNECTED] °˙ A Bluetooth device has connected.
+ * - [BluetoothDevice.ACTION_ACL_DISCONNECTED] °˙ A Bluetooth device has disconnected.
  *
- * ‚ö†Ô∏è Requires the `BLUETOOTH_CONNECT` permission on Android 12 (API 31) and above.
+ * ?? Requires the `BLUETOOTH_CONNECT` permission on Android 12 (API 31) and above.
  *
  * Usage:
  * - Register this receiver in your `Application` or `Activity
@@ -98,6 +99,7 @@ class BluetoothStateReceiver : BroadcastReceiver() {
                     )
                 device?.let {
                     if (PayExternalLaunch.shouldIgnoreHostAclDisconnect(it.address)) {
+                        PaySharedSecoraBridge.invalidateSharedLinkIfStale()
                         getApplicationLogger("BluetoothStateReceiver").debug(
                             "Host launch: ignore transient ACL disconnect for ${it.address}"
                         )

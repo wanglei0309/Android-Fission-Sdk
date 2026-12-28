@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 /**
- * Description: PendingDeleteScriptExecutionGate.kt prevents overlapping getPending delete-script runs
+ * Description: PendingDeleteScriptExecutionGate.kt prevents overlapping fetchPending delete-script runs
  * (and duplicate acknowledge calls) across [com.infineon.secora.wallet.ui.fragment.AvailableDeviceFragment],
  * [com.infineon.secora.wallet.ui.fragment.CardListFragment], and device-detach executors for the same SE.
  **/

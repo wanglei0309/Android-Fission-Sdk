@@ -15,19 +15,20 @@ import android.graphics.PorterDuff
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import androidx.core.graphics.toColorInt
 import androidx.core.widget.ImageViewCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.infineon.secora.wallet.R
 import com.infineon.secora.wallet.client.data.models.card.common.CardDetails
 import com.infineon.secora.wallet.data.local.StorageRepository
+import com.infineon.secora.wallet.utils.helper.CardRedigitizeHelper
+import com.infineon.secora.wallet.utils.helper.CardStatusDotHelper
 import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import com.infineon.secora.wallet.databinding.ItemWalletCardBinding
 import com.infineon.secora.wallet.logger.ApplicationLogger
 import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
 import com.infineon.secora.wallet.utils.constants.Constants
-import com.infineon.secora.wallet.utils.constants.Constants.DEFAULT_COLOR
+import com.infineon.secora.wallet.utils.helper.UIHelper.toSafeColor
 
 /**
  * Adapter class for displaying a list of cards from DB in a RecyclerView.
@@ -81,7 +82,6 @@ class AddCardAdapterDb(
         position: Int
     ) {
         val cardData = cardDataList[position]
-
         setupCardInfo(holder, cardData)
         setupNicknameAndDefault(holder, cardData)
         setupCardStatus(holder, cardData)
@@ -98,18 +98,13 @@ class AddCardAdapterDb(
      * @param cardData The card data object containing card type, suffix, and expiration date.
      */
     private fun setupCardInfo(holder: MyViewHolder, cardData: CardDetails) {
-        val expiryDate = cardData.cardExpiry.toString()
-        var formattedExpiryDate = expiryDate
-
-        if (!expiryDate.contains(Constants.SLASH)) {
-            formattedExpiryDate = expiryDate.take(2) + Constants.SLASH + expiryDate.substring(2, 4)
-        }
 
         val context = holder.itemView.context
 
         val brand = when (cardData.pnoType) {
             Constants.PNO_MDES -> context.getString(R.string.master_card)
             Constants.PNO_VTS -> context.getString(R.string.visa)
+            Constants.PNO_RUPAY -> context.getString(R.string.rupay)
             Constants.PNO_AMEX -> context.getString(R.string.card_brand_amex)
             else -> ""
         }
@@ -117,8 +112,7 @@ class AddCardAdapterDb(
         holder.binding.tvCardInfo.text = context.getString(
             R.string.card_masked_format,
             brand,
-            cardData.dpanSuffix,
-            formattedExpiryDate
+            cardData.dpanSuffix
         )
     }
 
@@ -162,9 +156,11 @@ class AddCardAdapterDb(
      * @param cardData The card data whose status is to be displayed.
      */
     private fun setupCardStatus(holder: MyViewHolder, cardData: CardDetails) {
-        val status = cardData.cardStatus
+        val context = holder.itemView.context
+        val needsRedigitize = CardRedigitizeHelper.needsRedigitize(cardData)
+        val status = if (needsRedigitize) context.getString(R.string.redigitize) else cardData.cardStatus
         holder.binding.tvStatus.text = status
-        cardData.cardStatus = status
+        CardStatusDotHelper.applyStatusDotColor(holder.binding.tvStatus, needsRedigitize, cardData.cardStatus)
     }
 
     /**
@@ -196,15 +192,6 @@ class AddCardAdapterDb(
         }
 
         setupClickListeners(holder, position)
-    }
-
-    /**
-     * Safely converts a nullable String to a color Int.
-     * Returns the default color if the string is null, empty, or invalid.
-     */
-    private fun String?.toSafeColor(default: Int = Color.WHITE): Int {
-        val colorString = if (!this.isNullOrBlank()) this else DEFAULT_COLOR
-        return runCatching { colorString.toColorInt() }.getOrDefault(default)
     }
 
     /**
@@ -243,7 +230,7 @@ class AddCardAdapterDb(
                     holder.binding.imgCard.setBackgroundColor(Color.TRANSPARENT)
                     ImageViewCompat.setImageTintList(holder.binding.imgCard, null)
                     holder.binding.imgCard.clearColorFilter()
-                    holder.binding.imgCard.setImageBitmap(base64);
+                    holder.binding.imgCard.setImageBitmap(base64)
                 } catch (e: Exception) {
                     logger.noStackTraceLog("LoadCardImage ", e)
                 }

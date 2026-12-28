@@ -4,13 +4,11 @@
 
   SPDX-License-Identifier: MIT
 
-  Description: layout_card_adapter.xml defines a layout containing a CardView
-  positioned below the Toolbar or parent container. The CardView has rounded
-  corners, transparent background, and left padding for content, suitable for
-  displaying items in a RecyclerView or similar adapter-driven components.
+  Description: item_wallet_card.xml defines the payment card item UI card container.
 -->
 <androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content">
 
@@ -19,34 +17,40 @@
         android:id="@+id/cardViewAdapter"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="@dimen/dp20"
-        android:layout_marginTop="@dimen/dp10"
-        android:layout_marginEnd="@dimen/dp20"
-        android:layout_marginBottom="@dimen/dp10"
-        app:cardBackgroundColor="@color/transparent"
-        app:cardCornerRadius="@dimen/dp1"
+        android:layout_marginStart="@dimen/dp16"
+        android:layout_marginTop="@dimen/dp5"
+        android:layout_marginEnd="@dimen/dp16"
+        android:layout_marginBottom="@dimen/dp5"
+        app:cardBackgroundColor="@color/white"
+        app:cardCornerRadius="@dimen/dp0"
+        app:cardElevation="@dimen/dp2"
+        app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintTop_toTopOf="parent">
 
         <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:paddingStart="@dimen/dp8">
+            android:padding="@dimen/dp15">
 
             <androidx.appcompat.widget.AppCompatImageView
                 android:id="@+id/img_card"
-                android:layout_width="@dimen/dp90"
-                android:layout_height="@dimen/dp56"
-                android:layout_marginTop="@dimen/dp10"
-                android:layout_marginBottom="@dimen/dp10"
+                android:layout_width="@dimen/dp105"
+                android:layout_height="@dimen/dp65"
+                android:contentDescription="@null"
+                android:scaleType="fitCenter"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toTopOf="parent"
-                android:contentDescription="@null" />
+                tools:src="@drawable/default_visa" />
 
-            <androidx.constraintlayout.widget.ConstraintLayout
+            <LinearLayout
+                android:id="@+id/layout_card_info"
                 android:layout_width="@dimen/dp0"
-                android:layout_height="match_parent"
-                android:layout_marginStart="@dimen/dp10"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/dp17"
+                android:layout_marginEnd="@dimen/dp10"
+                android:gravity="center_vertical"
+                android:orientation="vertical"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toStartOf="@+id/img_forward"
                 app:layout_constraintStart_toEndOf="@id/img_card"
@@ -55,67 +59,67 @@
                 <TextView
                     android:id="@+id/tv_nickName"
                     style="@style/TextStyle600"
-                    android:textColor="@color/colorPrimaryFxd"
-                    android:textSize="@dimen/sp18"
-                    android:ellipsize="end"
-                    android:lines="1"
-                    app:layout_constraintStart_toStartOf="parent"
-                    app:layout_constraintTop_toTopOf="parent" />
-
-                <androidx.appcompat.widget.LinearLayoutCompat
-                    android:id="@+id/ll_card_details"
-                    android:layout_width="match_parent"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    app:layout_constraintTop_toBottomOf="@+id/tv_nickName">
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/light_black"
+                    android:textSize="@dimen/sp14" />
 
-                    <androidx.appcompat.widget.AppCompatTextView
-                        android:id="@+id/tv_card_info"
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/tv_card_info"
+                    style="@style/TextStyle400"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/light_grey"
+                    android:textSize="@dimen/sp12"/>
+
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/dp5"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tv_status"
                         style="@style/TextStyle400"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxEms="25"
-                        android:singleLine="true"
-                        android:textSize="@dimen/sp16"
-                        app:layout_constraintTop_toBottomOf="@id/tv_nickName" />
+                        android:textAllCaps="false"
+                        android:textColor="@color/light_black"
+                        android:drawableStart="@drawable/status_dot"
+                        android:drawableTint="@color/tealGreen"
+                        android:drawablePadding="@dimen/dp5"
+                        android:textSize="@dimen/sp12"
+                        android:visibility="visible" />
 
-                </androidx.appcompat.widget.LinearLayoutCompat>
+                    <TextView
+                        android:id="@+id/tv_default"
+                        style="@style/TextStyle400"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="@dimen/dp12"
+                        android:gravity="center_vertical"
+                        android:text="@string/text_default"
+                        android:textColor="@color/light_black"
+                        android:textSize="@dimen/sp12"
+                        android:visibility="visible" />
 
-                <TextView
-                    android:id="@+id/tv_status"
-                    style="@style/TextStyle600"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/text_active"
-                    android:textAllCaps="false"
-                    android:textColor="@color/colorPrimaryFxd"
-                    android:textSize="@dimen/sp14"
-                    app:layout_constraintStart_toStartOf="parent"
-                    app:layout_constraintTop_toBottomOf="@id/ll_card_details" />
+                </LinearLayout>
 
-                <TextView
-                    android:id="@+id/tv_default"
-                    style="@style/TextStyle600"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="@dimen/dp50"
-                    android:text="@string/text_default"
-                    android:textAllCaps="false"
-                    android:textColor="@color/colorPrimaryFxd"
-                    android:textSize="@dimen/sp14"
-                    android:visibility="gone"
-                    app:layout_constraintStart_toEndOf="@+id/tv_status"
-                    app:layout_constraintTop_toBottomOf="@id/ll_card_details" />
 
-            </androidx.constraintlayout.widget.ConstraintLayout>
+            </LinearLayout>
 
             <androidx.appcompat.widget.AppCompatImageView
                 android:id="@+id/img_forward"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/dp10"
-                android:layout_marginEnd="@dimen/dp5"
+                android:layout_width="@dimen/dp20"
+                android:layout_height="@dimen/dp20"
+                android:contentDescription="@null"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintTop_toTopOf="parent"

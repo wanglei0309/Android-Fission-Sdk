@@ -16,7 +16,12 @@
 
     <include
         android:id="@+id/selected_device"
-        layout="@layout/view_devices_scanned_device" />
+        layout="@layout/view_devices_scanned_device"
+        android:layout_width="@dimen/dp0"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
 
     <!--
       Shared wearable status pills (Bluetooth / on-body / payment). CardListFragment wraps this with
@@ -25,10 +30,8 @@
     <include
         android:id="@+id/status_chips"
         layout="@layout/view_wearable_status_chips"
-        android:layout_width="wrap_content"
+        android:layout_width="@dimen/dp0"
         android:layout_height="wrap_content"
-        android:layout_marginStart="@dimen/dp20"
-        android:layout_marginEnd="@dimen/dp20"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintTop_toBottomOf="@id/selected_device" />
@@ -105,15 +108,17 @@
     <androidx.appcompat.widget.AppCompatTextView
         android:id="@+id/tv_no_cards"
         style="@style/TextStyle400"
-        android:layout_width="wrap_content"
+        android:layout_width="@dimen/dp0"
         android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/dp40"
+        android:gravity="center"
         android:text="@string/no_cards_available"
-        android:textSize="@dimen/sp24"
+        android:textColor="@color/darkGrey"
+        android:textSize="@dimen/sp18"
         android:visibility="gone"
-        app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintTop_toBottomOf="@id/tv_title" />
 
     <!--
       Setup-required message, shown by CardListFragment while no wearable passcode is provisioned.
@@ -123,30 +128,34 @@
         android:id="@+id/tv_setup_passcode_message"
         style="@style/TextStyle400"
         android:layout_width="@dimen/dp0"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/dp40"
         android:layout_marginStart="@dimen/dp40"
         android:layout_marginEnd="@dimen/dp40"
         android:gravity="center"
         android:text="@string/card_list_setup_passcode_message"
+        android:textColor="@color/darkGrey"
         android:textSize="@dimen/sp16"
         android:visibility="gone"
-        app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintTop_toBottomOf="@id/tv_title" />
 
     <androidx.appcompat.widget.AppCompatTextView
         android:id="@+id/tv_device_locked_message"
         style="@style/TextStyle400"
         android:layout_width="@dimen/dp0"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/dp40"
         android:layout_marginStart="@dimen/dp40"
         android:layout_marginEnd="@dimen/dp40"
         android:gravity="center"
         android:text="@string/card_list_device_locked_message"
+        android:textColor="@color/darkGrey"
         android:textSize="@dimen/sp16"
         android:visibility="gone"
-        app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintTop_toBottomOf="@id/tv_title" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

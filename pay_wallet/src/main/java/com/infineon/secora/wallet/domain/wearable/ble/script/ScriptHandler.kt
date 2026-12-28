@@ -9,6 +9,8 @@
  **/
 package com.infineon.secora.wallet.domain.wearable.ble.script
 
+import com.infineon.secora.wallet.domain.wearable.ble.bluetoothDevice
+
 import android.Manifest
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
@@ -16,16 +18,13 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import com.infineon.secora.wallet.R
-import com.infineon.secora.wallet.PayExternalLaunch
 import com.infineon.secora.wallet.data.local.StorageRepository
-import com.infineon.secora.wallet.logger.ApplicationLogger
-import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
 import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import com.infineon.secora.wallet.domain.walletsdk.WalletRepository
 import com.infineon.secora.wallet.domain.wearable.ble.BluetoothStateManager
+import com.infineon.secora.wallet.logger.ApplicationLogger
+import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
 import com.infineon.secora.wallet.utils.Utils
-import com.infineon.secora.wallet.utils.helper.ConfiguredWalletIdentity
-import com.infineon.secora.wallet.utils.helper.SecureElementScriptCoordinator
 import com.infineon.secora.wallet.utils.constants.Constants.BLE_GET_RESPONSE_CHAIN_BUDGET_PER_APDU_SECONDS
 import com.infineon.secora.wallet.utils.constants.Constants.BLE_PER_APDU_TIMEOUT_SECONDS
 import com.infineon.secora.wallet.utils.constants.Constants.BLE_SCRIPT_MAX_TIMEOUT_SECONDS
@@ -39,8 +38,12 @@ import com.infineon.secora.wallet.utils.constants.Constants.BLUETOOTH_PERMISSION
 import com.infineon.secora.wallet.utils.constants.Constants.CONNECTION_FAILED
 import com.infineon.secora.wallet.utils.constants.Constants.CONNECTION_TIMED_OUT
 import com.infineon.secora.wallet.utils.constants.Constants.TIMEOUT_EXCEPTION
-import com.infineon.secora.wearable.ble.BleProtocol
-import com.infineon.secora.wearable.protocolapi.ISecoraBleProtocol
+import com.infineon.secora.wallet.utils.helper.ConfiguredWalletIdentity
+import com.infineon.secora.wallet.utils.helper.PropertiesManager.isConfiguredWalletOemMismatch
+import com.infineon.secora.wallet.utils.helper.DeleteTargetSeId
+import com.infineon.secora.wallet.utils.helper.SecureElementScriptCoordinator
+import com.infineon.secora.iwearable.IWearable
+import com.infineon.secora.ble.WearableErrorResponseException
 import com.infineon.secora.wearable.scriptloader.JsonScriptLoader.ApduExecutionResult
 import com.infineon.secora.wearable.util.CPLCData
 import kotlinx.coroutines.CoroutineScope
@@ -114,6 +117,48 @@ class ScriptHandler(
         }
 
         /**
+         * True when [throwable] (or a cause in its chain) is the wearable answering an APDU with an error
+         * response ([WearableErrorResponseException]). The Bluetooth link is healthy in that case: the
+         * wearable received the command and refused it (for example while unlocked for payments).
+         *
+         * @param throwable Error thrown during script execution; may be null.
+         * @return true when the failure is a wearable error response rather than a link failure.
+         */
+        fun isWearableErrorResponse(throwable: Throwable?): Boolean = findWearableErrorResponse(throwable) != null
+
+        /**
+         * Returns the [WearableErrorResponseException] in the cause chain of [throwable], if there is one.
+         *
+         * @param throwable Error thrown during script execution; may be null.
+         * @return The wearable error response, or null when the failure is something else.
+         */
+        fun findWearableErrorResponse(throwable: Throwable?): WearableErrorResponseException? {
+            var t: Throwable? = throwable
+            var depth = 0
+            while (t != null && depth < 8) {
+                if (t is WearableErrorResponseException) return t
+                t = t.cause
+                depth++
+            }
+            return null
+        }
+
+        /**
+         * Builds the log text for a wearable error response of a script: the error data that the wearable sent (the
+         * value of its error TLV, for example `FFFFFEFC`) and the command that was refused. It is for the log only; no
+         * decision depends on it.
+         *
+         * @param throwable Error of the script run.
+         * @return The text, or null when the error is not a wearable error response.
+         */
+        fun wearableErrorLogText(throwable: Throwable?): String? {
+            val wearableError = findWearableErrorResponse(throwable) ?: return null
+            val code = wearableError.errorDataHex.ifEmpty { "(none)" }
+            val command = ScriptErrorParser.failedSequence(throwable)?.toString() ?: "unknown"
+            return "wearable error response, error data=$code, command=$command"
+        }
+
+        /**
          * Returns true when [throwable] (or a cause in its chain) is a secure-element APDU status-word failure
          * from [com.infineon.secora.wearable.scriptloader.JsonScriptLoader].
          *
@@ -170,33 +215,10 @@ class ScriptHandler(
                 BLE_SCRIPT_OPERATION_TIMEOUT_SECONDS
             }
         }
-
-        /** TITAN / FCM identity — hardcoded per Infineon (assets/configuration.json). */
-        const val TITAN_OEM_ID = "3502"
-        const val TITAN_OEM_NAME = "TITAN"
-        const val TITAN_SE_ID = "3502"
-        const val TITAN_SE_GROUP_ID = "3502"
-        const val TITAN_WEARABLE_ID = "35123512"
-
-        /**
-         * Persists Infineon TITAN OEM / wearable constants. CPLC icType-seGroup is stored separately
-         * after [handleFetchCPLCDataSuccess] reads the device.
-         */
-        fun applyTitanHardcodedIdentity(context: Context) {
-            StorageRepository.saveString(PreferenceKey.CPLC_OEM_ID, TITAN_OEM_ID)
-            StorageRepository.saveString(PreferenceKey.WEARABLE_MODEL_ID, TITAN_WEARABLE_ID)
-        }
-
-        /**
-         * Seeds wearable / OEM prefs from [applyTitanHardcodedIdentity] before CPLC fetch.
-         */
-        private fun seedConfiguredWearableModelId(context: Context) {
-            applyTitanHardcodedIdentity(context)
-        }
     }
 
-    private var bleProtocol: ISecoraBleProtocol? = null
-    private var bleProtocolFuture: CompletableFuture<BleProtocol>? = null
+    private var bleProtocol: IWearable? = null
+    private var bleProtocolFuture: CompletableFuture<IWearable>? = null
     private var bluetoothDevice: BluetoothDevice? = null
     private val isConnecting = AtomicBoolean(false)
     private val lock = ReentrantLock() // For synchronizing BLE operations
@@ -209,7 +231,7 @@ class ScriptHandler(
      *
      * @param protocol The BLE protocol instance to set.
      */
-    fun setBleProtocol(protocol: ISecoraBleProtocol) {
+    fun setBleProtocol(protocol: IWearable) {
         lock.lock()
         try {
             this.bleProtocol = protocol
@@ -230,8 +252,24 @@ class ScriptHandler(
      * from background to the UI layer.
      */
     interface Callbacks {
+        /**
+         * Shows or hides the loading indicator.
+         *
+         * @param show `true` to show the loading indicator, `false` to hide it.
+         * @param msg Message shown with the loading indicator.
+         */
         fun showLoading(show: Boolean, msg: String = "Please wait")
+        /**
+         * Shows a short message to the user.
+         *
+         * @param message Text to show.
+         */
         fun showToast(message: String)
+        /**
+         * Reports a progress or log message from the script processing.
+         *
+         * @param message Log text to add.
+         */
         fun updateLogs(message: String)
     }
 
@@ -277,7 +315,7 @@ class ScriptHandler(
                 handleBluetoothPermissionError(future)
                 return future
             }
-
+            if (reuseExistingBleConnection(future)) return future
             bluetoothDevice = selectedBluetoothDevice
             bluetoothDevice?.let { device ->
                 handleDeviceConnection(device, future)
@@ -330,27 +368,6 @@ class ScriptHandler(
     }
 
     /**
-     * Reuses [BluetoothStateManager.activeProtocol] on a fresh ScriptHandler instance (e.g. Card Settings PPSE).
-     */
-    private fun adoptActiveBleProtocolIfAvailable(): Boolean {
-        bleProtocol?.let { return true }
-        val existing = BluetoothStateManager.activeProtocol ?: return false
-        if (!BluetoothStateManager.isConnected) return false
-        bleProtocol = existing
-        try {
-            bluetoothDevice = existing.bluetoothDevice
-        } catch (_: SecurityException) {
-            // Protocol alone is sufficient for transceive.
-        }
-        callbacks?.updateLogs("Adopted active BLE protocol")
-        return true
-    }
-
-    /** True when a live protocol is available locally or on [BluetoothStateManager]. */
-    private fun hasUsableBleProtocol(): Boolean =
-        adoptActiveBleProtocolIfAvailable()
-
-    /**
      * Reuses an active BLE protocol when the shared connection is still alive.
      *
      * @param future CompletableFuture to complete when reuse succeeds.
@@ -386,7 +403,7 @@ class ScriptHandler(
      * @param future CompletableFuture to complete when the in-flight connect settles.
      */
     private fun awaitInFlightBleConnection(
-        inFlight: CompletableFuture<BleProtocol>,
+        inFlight: CompletableFuture<IWearable>,
         future: CompletableFuture<Boolean>
     ) {
         inFlight.whenComplete { protocol, throwable ->
@@ -408,21 +425,6 @@ class ScriptHandler(
      * @param future A CompletableFuture used to notify the connection result asynchronously.
      */
     private fun attemptConnection(device: BluetoothDevice, future: CompletableFuture<Boolean>) {
-        if (PayExternalLaunch.isHostLaunch()) {
-            (context as? android.app.Activity)?.runOnUiThread {
-                isConnecting.set(false)
-                if (adoptActiveBleProtocolIfAvailable()) {
-                    if (!future.isDone) future.complete(true)
-                } else {
-                    callbacks?.updateLogs(
-                        "Host launch: shared SECORA protocol unavailable (do not open second GATT)"
-                    )
-                    if (!future.isDone) future.complete(false)
-                }
-            }
-            return
-        }
-
         callbacks?.showLoading(true, "")
         try {
             BluetoothStateManager.disconnectActiveProtocol()
@@ -444,12 +446,12 @@ class ScriptHandler(
      *
      * Handles the result of a Bluetooth connection attempt.
      *
-     * @param protocol  The BleProtocol instance returned on a successful connection (null if failed).
+     * @param protocol  The IWearable instance returned on a successful connection (null if failed).
      * @param throwable The Throwable returned if the connection failed (null if successful).
      * @param future    A CompletableFuture used to signal the final connection status.
      */
     private fun handleConnectionResult(
-        protocol: ISecoraBleProtocol?,
+        protocol: IWearable?,
         throwable: Throwable?,
         future: CompletableFuture<Boolean>
     ) {
@@ -467,11 +469,11 @@ class ScriptHandler(
      *
      * Handles post-connection logic when the BLE device is successfully connected.
      *
-     * @param protocol The established [BleProtocol] instance representing the active BLE session.
+     * @param protocol The established [IWearable] instance representing the active BLE session.
      * @param future   A [CompletableFuture] used to signal the successful completion of the connection.
      */
     private fun handleSuccessfulConnection(
-        protocol: ISecoraBleProtocol,
+        protocol: IWearable,
         future: CompletableFuture<Boolean>
     ) {
         bleProtocol = protocol
@@ -550,8 +552,15 @@ class ScriptHandler(
      */
     private val selectedBluetoothDevice: BluetoothDevice?
         get() {
-            val deviceAddress = StorageRepository.readString(PreferenceKey.SELECTED_DEVICE_ADDRESS)
+            var deviceAddress = StorageRepository.readString(PreferenceKey.SELECTED_DEVICE_ADDRESS).trim()
 
+            if (deviceAddress.isEmpty()) {
+                // Nothing selected: use the address stored for the current wearable. Only reads, nothing is saved here.
+                val seId = StorageRepository.readString(PreferenceKey.DEVICE_SE_ID).trim()
+                if (seId.isNotEmpty()) {
+                    deviceAddress = StorageRepository.readString(PreferenceKey.bleAddressKey(seId)).trim()
+                }
+            }
             if (deviceAddress.isEmpty()) {
                 callbacks?.updateLogs("No device address found in preferences")
                 return null
@@ -564,6 +573,9 @@ class ScriptHandler(
             } catch (e: SecurityException) {
                 callbacks?.updateLogs("SecurityException in getBluetoothDevice: ${e.message}")
                 callbacks?.showToast(BLUETOOTH_PERMISSION_DENIED)
+                null
+            } catch (e: IllegalArgumentException) {
+                callbacks?.updateLogs("IllegalArgumentException in getBluetoothDevice: ${e.message}")
                 null
             }
         }
@@ -583,6 +595,44 @@ class ScriptHandler(
     ): CompletableFuture<Boolean> {
         return deleteScriptWithRetry(jsonBytes, attempt = 0, clearDefaultCard = clearDefaultCard)
     }
+
+    /**
+     * Runs a delete script only on the wearable it is for: reads the SEID of the connected wearable from its CPLC
+     * data first and runs [deleteScript] only when it is [targetSeId]. When the SEID differs or cannot be read in
+     * [DeleteTargetSeId.SE_ID_READ_TIMEOUT_SECONDS], no delete APDU is sent and the future fails with
+     * [DeleteTargetSeId.SE_ID_MISMATCH_MESSAGE].
+     *
+     * @param targetSeId SEID the delete script is for.
+     * @param jsonBytes Optional JSON delete script; falls back to the stored install script when null.
+     * @param clearDefaultCard When true, clear the default card after the delete.
+     * @return Future completing with the delete result, or failing when the wearable is not the target.
+     */
+    fun deleteScriptOnTarget(
+        targetSeId: String?,
+        jsonBytes: ByteArray?,
+        clearDefaultCard: Boolean = false
+    ): CompletableFuture<Boolean> {
+        val result = CompletableFuture<Boolean>()
+        readSeIdForDelete().whenComplete { connectedSeId, error ->
+            if (error != null || !DeleteTargetSeId.matches(targetSeId, connectedSeId)) {
+                logger.debug(
+                    "deleteScriptOnTarget: not running the delete, target=$targetSeId " +
+                        "connected=${connectedSeId ?: "unknown"}"
+                )
+                callbacks?.updateLogs("deleteScript skipped: ${DeleteTargetSeId.SE_ID_MISMATCH_MESSAGE}")
+                result.completeExceptionally(IllegalStateException(DeleteTargetSeId.SE_ID_MISMATCH_MESSAGE))
+                return@whenComplete
+            }
+            deleteScript(jsonBytes, clearDefaultCard).whenComplete { success, deleteError ->
+                if (deleteError != null) result.completeExceptionally(deleteError) else result.complete(success)
+            }
+        }
+        return result
+    }
+
+    /** Reads the SEID of the connected wearable for [deleteScriptOnTarget]. */
+    internal fun readSeIdForDelete(): CompletableFuture<String> =
+        fetchSEId().orTimeout(DeleteTargetSeId.SE_ID_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
 
     /**
      * Runs delete-script execution with an internal retry counter for timeout recovery.
@@ -607,7 +657,7 @@ class ScriptHandler(
                 return SecureElementScriptCoordinator.trackFuture(future)
             }
 
-            if (BluetoothStateManager.isConnected && hasUsableBleProtocol()) {
+            if (BluetoothStateManager.isConnected && bleProtocol != null) {
                 deleteScriptInternal(jsonBytes, future, attempt, clearDefaultCard)
             } else {
                 handleDeleteScriptConnectionRequired(jsonBytes, future, attempt, clearDefaultCard)
@@ -645,7 +695,7 @@ class ScriptHandler(
                 scriptRunner.executeScript(
                     isDeleteScriptExecution = true,
                     clearDefaultCard = clearDefaultCard,
-                    protocol = bleProtocol!!,
+                    adapter = bleProtocol!!,
                     jsonBytes = jsonBytesResult
                 )
             }
@@ -694,12 +744,15 @@ class ScriptHandler(
     ) {
         val message = throwable.message ?: throwable::class.java.simpleName
         callbacks?.updateLogs("deleteScript failed: $message")
+        wearableErrorLogText(throwable)?.let { callbacks?.updateLogs("deleteScript: $it") }
 
         if (isBleTransportError(throwable) || !BluetoothStateManager.isConnected) {
             failDeleteScriptFutureImmediately(throwable, future)
             return
         }
 
+        // A delete script may run again from the start after a timeout: deleting an applet that is already gone
+        // answers 6A88, which the delete script runner accepts, so the end state is the same.
         val maxAttempts = 1
         if (isTimeoutError(throwable) && attempt < maxAttempts && BluetoothStateManager.isConnected) {
             SecureElementScriptCoordinator.forceResetActiveScripts()
@@ -782,7 +835,7 @@ class ScriptHandler(
                 return future
             }
 
-            if (BluetoothStateManager.isConnected && hasUsableBleProtocol()) {
+            if (BluetoothStateManager.isConnected && bleProtocol != null) {
                 executeFetchSEId(future)
             } else {
                 handleFetchSEIdConnectionRequired(future)
@@ -806,7 +859,6 @@ class ScriptHandler(
         try {
             callbacks?.updateLogs("Starting fetchSEId")
             callbacks?.showLoading(true, context.getString(R.string.text_fetching_seid))
-            seedConfiguredWearableModelId(context)
 
             val scriptRunner = ScriptRunner()
             scriptRunner.fetchCPLCData(context, bleProtocol!!)
@@ -854,30 +906,43 @@ class ScriptHandler(
         }
 
         val seId = cplcData.seIdHex
+        val icTypeHex = cplcData.icTypeHex
+        val oemIdHex = cplcData.oemIdHex
+        val seGroupIdHex = cplcData.seGroupIdHex
+        val wearableModelIdHex = cplcData.wearableModelIdHex
+
         val appCtx = context.applicationContext
+        if (oemIdHex.isNotBlank()) {
+            StorageRepository.saveString(PreferenceKey.CPLC_LAST_FETCHED_OEM_ID, oemIdHex)
+        }
 
-        val oemIdHex = "3502"
-        val seGroupIdHex = "3502"
-        val wearableModelIdHex = "35123512"
-
-        StorageRepository.saveString(PreferenceKey.CPLC_OEM_ID, oemIdHex)
-        StorageRepository.saveString(PreferenceKey.WEARABLE_MODEL_ID, wearableModelIdHex)
-        ConfiguredWalletIdentity.seedHardcodedIdentity(appCtx)
-        val seTypeGroup = ConfiguredWalletIdentity.readPersistedSeTypeGroup(appCtx)
-
-        callbacks?.updateLogs(
-            "fetchCPLCData success: seIdHex=$seId (device), hardcoded oem=$oemIdHex, " +
-                "oemName=$TITAN_OEM_NAME, seTypeGroup=$seTypeGroup, seGroupIdHex=$seGroupIdHex, " +
-                "cplc icType=${cplcData.icTypeHex}, seGroup=${cplcData.seGroupIdHex}, " +
-                "wearable=$wearableModelIdHex"
+        ConfiguredWalletIdentity.persistForRegistration(
+            appCtx,
+            fetchedIcTypeHex = icTypeHex,
+            fetchedSeGroupIdHex = seGroupIdHex
+        )
+        val portalOem = ConfiguredWalletIdentity.oemId(appCtx)
+        val portalWearable = ConfiguredWalletIdentity.wearableId(appCtx)
+        val seTypeGroup = ConfiguredWalletIdentity.registrationSeTypeGroup(
+            appCtx,
+            icTypeHex,
+            seGroupIdHex
         )
 
-        CoroutineScope(Dispatchers.IO).launch {
-            WalletRepository.saveOEMDetails(
-                context = appCtx,
-                oemId = oemIdHex,
-                infineonSalesCodeAndGroup = seTypeGroup
-            )
+        callbacks?.updateLogs(
+            "fetchCPLCData success: seIdHex=$seId, device icType=$icTypeHex, device oem=$oemIdHex, " +
+                "device seGroup=$seGroupIdHex, device wearableModel=$wearableModelIdHex; " +
+                "portal oem=$portalOem, portal wearableId=$portalWearable, seTypeGroup=$seTypeGroup"
+        )
+
+        if (portalOem.isNotBlank() && seTypeGroup.isNotBlank()) {
+            CoroutineScope(Dispatchers.IO).launch {
+                WalletRepository.saveOEMDetails(
+                    context = appCtx,
+                    oemId = portalOem,
+                    groupId = seTypeGroup
+                )
+            }
         }
 
         handleFetchSEIdSuccess(seId, future)
@@ -896,6 +961,7 @@ class ScriptHandler(
      */
     private fun handleFetchSEIdFailure(throwable: Throwable, future: CompletableFuture<String>) {
         callbacks?.updateLogs("fetchSEId failed: ${throwable.message}")
+        wearableErrorLogText(throwable)?.let { callbacks?.updateLogs("fetchSEId: $it") }
         callbacks?.showLoading(false)
         if (!future.isDone) future.completeExceptionally(throwable)
     }
@@ -1017,14 +1083,6 @@ class ScriptHandler(
             // best-effort logging
         }
 
-        // Host 共享 GATT：只清 ScriptHandler 本地引用，不能 release 全局 activeProtocol。
-        if (PayExternalLaunch.isHostLaunch()) {
-            bleProtocol = null
-            bleProtocolFuture = null
-            adoptActiveBleProtocolIfAvailable()
-            return
-        }
-
         // Ensure any hanging GATT/protocol is torn down so we don't keep reusing a stuck instance.
         val addr = try {
             bleProtocol?.bluetoothDevice?.address ?: bluetoothDevice?.address
@@ -1065,7 +1123,7 @@ class ScriptHandler(
                 return SecureElementScriptCoordinator.trackFuture(future)
             }
 
-            if (BluetoothStateManager.isConnected && hasUsableBleProtocol()) {
+            if (BluetoothStateManager.isConnected && bleProtocol != null) {
                 executePPSEScriptInternal(aid, cardType, otherCardAppletInstanceAids, future, attempt)
             } else {
                 handleExecutePPSEScriptConnectionRequired(aid, cardType, otherCardAppletInstanceAids, future)
@@ -1159,6 +1217,7 @@ class ScriptHandler(
     ) {
         val message = throwable.message ?: throwable::class.java.simpleName
         callbacks?.updateLogs("executePPSEScript failed: $message")
+        wearableErrorLogText(throwable)?.let { callbacks?.updateLogs("executePPSEScript: $it") }
 
         val maxAttempts = 1
         if (isTimeoutError(throwable) && attempt < maxAttempts) {
@@ -1224,22 +1283,30 @@ class ScriptHandler(
      * This method calls ScriptRunner to handle the script execution.
      *
      * @param jsonBytes The JSON script bytes to execute
+     * @param keepLinkOnWearableError When true, a wearable error response (the wearable refusing the command while
+     *   the link is healthy) fails the script without resetting the Bluetooth connection. Defaults to false, which
+     *   keeps the original behaviour of treating it as a link failure.
      * @return CompletableFuture that completes with ScriptExecutionResult containing success status and APDU results
      */
-    fun executeScript(jsonBytes: ByteArray?): CompletableFuture<ScriptExecutionResult> {
-        return executeScriptWithRetry(jsonBytes, attempt = 0)
+    fun executeScript(
+        jsonBytes: ByteArray?,
+        keepLinkOnWearableError: Boolean = false
+    ): CompletableFuture<ScriptExecutionResult> {
+        return executeScriptWithRetry(jsonBytes, keepLinkOnWearableError = keepLinkOnWearableError)
     }
 
     /**
-     * Runs install-script execution with an internal retry counter for timeout recovery.
+     * Runs install-script execution, connecting first when needed. An install script is never run again after a
+     * timeout: its secure channel is lost with the link, and running it again from the start on a card that is
+     * partly installed is not safe. The add card failure flow deletes the card instead.
      *
      * @param jsonBytes Optional JSON install script; falls back to stored install script when null.
-     * @param attempt Zero-based attempt index (timeout path may increment and recurse once).
+     * @param keepLinkOnWearableError Keep the BLE connection when the wearable answers with an error response.
      * @return Future completing with script results or failing exceptionally.
      */
     private fun executeScriptWithRetry(
         jsonBytes: ByteArray?,
-        attempt: Int
+        keepLinkOnWearableError: Boolean = false
     ): CompletableFuture<ScriptExecutionResult> {
         val future = CompletableFuture<ScriptExecutionResult>()
         lock.lock()
@@ -1251,10 +1318,10 @@ class ScriptHandler(
                 return SecureElementScriptCoordinator.trackFuture(future)
             }
 
-            if (BluetoothStateManager.isConnected && hasUsableBleProtocol()) {
-                executeScriptInternal(jsonBytes, future, attempt)
+            if (BluetoothStateManager.isConnected && bleProtocol != null) {
+                executeScriptInternal(jsonBytes, future, keepLinkOnWearableError)
             } else {
-                handleExecuteScriptConnectionRequired(jsonBytes, future, attempt)
+                handleExecuteScriptConnectionRequired(jsonBytes, future, keepLinkOnWearableError)
             }
         } finally {
             lock.unlock()
@@ -1273,7 +1340,7 @@ class ScriptHandler(
     private fun executeScriptInternal(
         jsonBytes: ByteArray?,
         future: CompletableFuture<ScriptExecutionResult>,
-        attempt: Int
+        keepLinkOnWearableError: Boolean
     ) {
         try {
             callbacks?.updateLogs("Starting executeScript")
@@ -1287,7 +1354,7 @@ class ScriptHandler(
             runOnBleScriptExecutor {
                 scriptRunner.executeScript(
                     isDeleteScriptExecution = false,
-                    protocol = bleProtocol!!,
+                    adapter = bleProtocol!!,
                     jsonBytes = jsonBytesResult
                 )
             }
@@ -1304,7 +1371,7 @@ class ScriptHandler(
                     handleExecuteScriptSuccess(results, future)
                 }
                 .exceptionally { throwable ->
-                    handleExecuteScriptFailure(throwable, future, jsonBytes, attempt)
+                    handleExecuteScriptFailure(throwable, future, keepLinkOnWearableError)
                     null
                 }
         } catch (e: Exception) {
@@ -1343,38 +1410,49 @@ class ScriptHandler(
     private fun handleExecuteScriptFailure(
         throwable: Throwable,
         future: CompletableFuture<ScriptExecutionResult>,
-        jsonBytes: ByteArray?,
-        attempt: Int
-    ) {
+        keepLinkOnWearableError: Boolean
+) {
         val message = throwable.message ?: throwable::class.java.simpleName
         callbacks?.updateLogs("executeScript failed: $message")
+        wearableErrorLogText(throwable)?.let { callbacks?.updateLogs("executeScript: $it") }
+
+        // The wearable answered with an error response, so the link itself is fine: report the failure and
+        // leave the connection alone (the caller opted in; every other caller keeps the reset below).
+        if (keepLinkOnWearableError && isWearableErrorResponse(throwable) && BluetoothStateManager.isConnected) {
+            callbacks?.updateLogs("executeScript: wearable error response, keeping BLE connection")
+            failScriptFuture(throwable, future)
+            return
+        }
 
         if (isBleTransportError(throwable) || !BluetoothStateManager.isConnected) {
             failScriptFutureImmediately(throwable, future)
             return
         }
 
-        val maxAttempts = 1
-        if (isTimeoutError(throwable) && attempt < maxAttempts && BluetoothStateManager.isConnected) {
-            SecureElementScriptCoordinator.forceResetActiveScripts()
-            resetBleConnectionForRetry(TIMEOUT_EXCEPTION)
-            connectBle().thenCompose { connected ->
-                if (connected) executeScriptWithRetry(jsonBytes, attempt + 1)
-                else CompletableFuture.failedFuture(IllegalStateException(BLUETOOTH_NOT_CONNECTED))
-            }.thenAccept { result ->
-                callbacks?.showLoading(false)
-                if (!future.isDone) future.complete(result)
-            }.exceptionally { retryThrowable ->
-                callbacks?.showLoading(false)
-                if (!future.isDone) future.completeExceptionally(retryThrowable)
-                null
-            }
+        if (isTimeoutError(throwable)) {
+            // Not run again (see executeScriptWithRetry): fail and reset the link so that the next flow starts clean.
+            callbacks?.updateLogs("executeScript: timed out, not running the install script again")
+            failScriptFutureImmediately(throwable, future)
             return
         }
 
+        failScriptFuture(throwable, future)
+    }
+
+    /**
+     * Hides the loader and completes [future] exceptionally with [throwable], leaving the BLE connection alone.
+     *
+     * @param throwable Error to report.
+     * @param future Install-script future to complete exceptionally.
+     */
+    private fun failScriptFuture(
+        throwable: Throwable,
+        future: CompletableFuture<ScriptExecutionResult>
+    ) {
         callbacks?.showLoading(false)
         if (!future.isDone) future.completeExceptionally(throwable)
     }
+
 
     /**
      *
@@ -1400,11 +1478,11 @@ class ScriptHandler(
     private fun handleExecuteScriptConnectionRequired(
         jsonBytes: ByteArray?,
         future: CompletableFuture<ScriptExecutionResult>,
-        attempt: Int
+        keepLinkOnWearableError: Boolean
     ) {
         callbacks?.updateLogs("executeScript: Attempting to connect to BLE device")
         connectBle().thenCompose { success ->
-            if (success) executeScriptWithRetry(jsonBytes, attempt)
+            if (success) executeScriptWithRetry(jsonBytes, keepLinkOnWearableError)
             else CompletableFuture.failedFuture(
                 IllegalStateException(
                     BLUETOOTH_NOT_CONNECTED

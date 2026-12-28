@@ -31,6 +31,7 @@ import com.infineon.secora.wallet.ui.fragment.TransactionFragment
  * @param termsAndConditionsURL URL of the terms and conditions.
  * @param contactEmail Support email address.
  * @param panSuffix The last few digits of the PAN used for identifying the card.
+ * @param bankName Issuer / bank name for support screen.
  */
 class ViewPagerAdapter(
     fragment: Fragment,
@@ -41,7 +42,8 @@ class ViewPagerAdapter(
     private val contactWebsite: String,
     private val termsAndConditionsURL: String,
     private val contactEmail: String,
-    private val panSuffix: String
+    private val panSuffix: String,
+    private val bankName: String = ""
 ) : FragmentStateAdapter(fragment) {
 
     /**
@@ -55,7 +57,8 @@ class ViewPagerAdapter(
             privacyPolicyURL,
             contactWebsite,
             termsAndConditionsURL,
-            contactEmail
+            contactEmail,
+            bankName
         )
     )
 

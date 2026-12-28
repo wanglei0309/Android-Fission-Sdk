@@ -173,7 +173,8 @@ open class WelcomeActivity : AppCompatActivity() {
     private fun checkPermissionsBluetooth() {
         val permissions = arrayOf(
             Manifest.permission.BLUETOOTH_SCAN,
-            Manifest.permission.BLUETOOTH_CONNECT
+            Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.BLUETOOTH_ADVERTISE
         )
         if (!permissions.all {
                 ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
@@ -187,9 +188,7 @@ open class WelcomeActivity : AppCompatActivity() {
      * Also initiate biometric authentication if available.
      */
     private fun checkAppPermissions() {
-        val permissionsToRequest = getDeniedPermissions(
-            listOf(Manifest.permission.CAMERA) + getAndroidTiramisuPermissions()
-        )
+        val permissionsToRequest = getDeniedPermissions(getAndroidTiramisuPermissions())
 
         if (permissionsToRequest.isNotEmpty()) {
             ActivityCompat.requestPermissions(this, permissionsToRequest.toTypedArray(), 1)

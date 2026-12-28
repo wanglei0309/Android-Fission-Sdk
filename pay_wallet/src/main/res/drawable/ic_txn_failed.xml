@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SPDX-FileCopyrightText: 2025 Infineon Technologies AG
+  SPDX-License-Identifier: MIT
+
+  Description: ic_txn_failed.xml defines a vector drawable representing
+  a failed transaction status (red circle with white cross).
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp"
+    android:height="16dp"
+    android:viewportWidth="16"
+    android:viewportHeight="16">
+  <!-- Red background circle -->
+  <path
+      android:fillColor="@color/error_text"
+      android:pathData="M8,0 C12.418,0 16,3.582 16,8 C16,12.418 12.418,16 8,16 C3.582,16 0,12.418 0,8 C0,3.582 3.582,0 8,0 Z"/>
+  <!-- Cross / X -->
+  <path
+      android:fillColor="@color/white"
+      android:pathData="M11.5,5.61 L10.39,4.5 L8,6.89 L5.61,4.5 L4.5,5.61 L6.89,8 L4.5,10.39 L5.61,11.5 L8,9.11 L10.39,11.5 L11.5,10.39 L9.11,8 Z"/>
+</vector>

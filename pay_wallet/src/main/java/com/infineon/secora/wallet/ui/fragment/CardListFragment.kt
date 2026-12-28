@@ -26,15 +26,17 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.isGone
+import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.core.content.ContextCompat
 import androidx.navigation.fragment.findNavController
 import com.bumptech.glide.Glide
 import com.google.gson.Gson
-import com.infineon.secora.wallet.R
 import com.infineon.secora.wallet.BuildConfig
+import com.infineon.secora.wallet.PayHostFssSync
+import com.infineon.secora.wallet.R
 import com.infineon.secora.wallet.adapter.AddCardAdapter
 import com.infineon.secora.wallet.adapter.AddCardAdapterDb
 import com.infineon.secora.wallet.cdcvm.BodyPresenceTracker
@@ -42,20 +44,25 @@ import com.infineon.secora.wallet.cdcvm.CdcvmApi
 import com.infineon.secora.wallet.cdcvm.WearableStatus
 import com.infineon.secora.wallet.cdcvm.WearableStatusChips
 import com.infineon.secora.wallet.cdcvm.WearableStatusMonitor
-import com.infineon.secora.wallet.client.data.models.AcknowledgeResponse
+import com.infineon.secora.wallet.client.data.models.AcknowledgePendingTaskResponse
 import com.infineon.secora.wallet.client.data.models.DeleteScriptBase
 import com.infineon.secora.wallet.client.data.models.DeleteScriptResponse
-import com.infineon.secora.wallet.client.data.models.GetPendingResponse
-import com.infineon.secora.wallet.client.data.models.capturecard.CapturedCardDetail
+import com.infineon.secora.wallet.client.data.models.FetchPendingTasksResponse
+import com.infineon.secora.wallet.client.data.models.capturecard.CaptureCardDetailsResponse
 import com.infineon.secora.wallet.client.data.models.card.common.CardDetails
 import com.infineon.secora.wallet.client.data.models.common.CardList
-import com.infineon.secora.wallet.client.data.models.common.CheckEligibilityResponseBody
+import com.infineon.secora.wallet.domain.redigitize.RedigitizeCard
+import com.infineon.secora.wallet.domain.redigitize.RedigitizeManager
+import com.infineon.secora.wallet.domain.redigitize.RedigitizeOutcome
+import com.infineon.secora.wallet.domain.redigitize.RedigitizeUi
+import com.infineon.secora.wallet.utils.helper.CardRedigitizeHelper
+import com.infineon.secora.wallet.client.data.models.common.CheckEligibilityResponse
 import com.infineon.secora.wallet.client.data.models.common.DeleteScript
 import com.infineon.secora.wallet.client.data.models.common.DeleteScriptList
-import com.infineon.secora.wallet.client.data.models.common.FetchAssetResponseBody
-import com.infineon.secora.wallet.client.data.models.common.GetProvisionCardResponse
+import com.infineon.secora.wallet.client.data.models.common.FetchAssetResponse
+import com.infineon.secora.wallet.client.data.models.common.FetchProvisionedCardsResponse
 import com.infineon.secora.wallet.client.data.models.common.UpdateCardStatusResponse
-import com.infineon.secora.wallet.client.data.models.prepse.PrepSeResponseBody
+import com.infineon.secora.wallet.client.data.models.prepse.PrepareSecureElementResponse
 import com.infineon.secora.wallet.client.data.models.prepse.ScriptItem
 import com.infineon.secora.wallet.client.operations.middleware.callbacks.UiCallback
 import com.infineon.secora.wallet.client.util.AppDispatchers
@@ -63,7 +70,6 @@ import com.infineon.secora.wallet.data.local.StorageRepository
 import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import com.infineon.secora.wallet.databinding.DialogCommonMessageBinding
 import com.infineon.secora.wallet.databinding.FragmentWalletCardListBinding
-import com.infineon.secora.wallet.utils.helper.showSecure
 import com.infineon.secora.wallet.domain.walletsdk.WalletRepository
 import com.infineon.secora.wallet.domain.walletsdk.WalletSdkResult
 import com.infineon.secora.wallet.domain.walletsdk.isInvalid
@@ -71,41 +77,34 @@ import com.infineon.secora.wallet.domain.wearable.ble.BluetoothStateManager
 import com.infineon.secora.wallet.domain.wearable.ble.BluetoothUiStateManager
 import com.infineon.secora.wallet.domain.wearable.ble.script.ScriptExecutionResult
 import com.infineon.secora.wallet.domain.wearable.ble.script.ScriptHandler
+import com.infineon.secora.wallet.domain.wearable.ble.WearableSession
 import com.infineon.secora.wallet.firebase.AppEvent
 import com.infineon.secora.wallet.firebase.EventBus
-import com.infineon.secora.wallet.PayHostFssSync
 import com.infineon.secora.wallet.logger.ApplicationLogger
 import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
 import com.infineon.secora.wallet.ui.fragment.WearableSettingFragment.Companion.isCardDeletionInProgress
 import com.infineon.secora.wallet.ui.home.MainActivity
 import com.infineon.secora.wallet.utils.CommonResponse
-import com.infineon.secora.wallet.utils.helper.CasdCertificateHelper
-import com.infineon.secora.wallet.utils.helper.DigitizationDeleteFlowGate
-import com.infineon.secora.wallet.utils.helper.SequenceCounterHelper
-import com.infineon.secora.wallet.utils.helper.FcmSecureFlowCoordinator
 import com.infineon.secora.wallet.utils.ImageUtils
-import com.infineon.secora.wallet.utils.helper.NfcScriptExecutionTracker
-import com.infineon.secora.wallet.utils.helper.PendingDeleteScriptExecutionGate
-import com.infineon.secora.wallet.utils.helper.PendingDeleteTaskResponseHelper
-import com.infineon.secora.wallet.utils.helper.ScriptDataParser
-import com.infineon.secora.wallet.utils.helper.SecureElementScriptCoordinator
 import com.infineon.secora.wallet.utils.Utils
 import com.infineon.secora.wallet.utils.Utils.isNetworkAvailable
 import com.infineon.secora.wallet.utils.constants.BundleKey
 import com.infineon.secora.wallet.utils.constants.Constants
 import com.infineon.secora.wallet.utils.constants.Constants.ACTION_CARD
 import com.infineon.secora.wallet.utils.constants.Constants.ACTION_DEVICE_STATUS_UPDATE
+import com.infineon.secora.wallet.utils.constants.Constants.CONTENT_TYPE_DIGITAL_CARD_ART_RUPAY
 import com.infineon.secora.wallet.utils.constants.Constants.DEFAULT_CARD_CHANGE
 import com.infineon.secora.wallet.utils.constants.Constants.DELETED_CARD
 import com.infineon.secora.wallet.utils.constants.Constants.DELETED_STATUS
+import com.infineon.secora.wallet.utils.constants.Constants.DELETE_SCRIPT
+import com.infineon.secora.wallet.utils.constants.Constants.NO_PENDING_TASK
 import com.infineon.secora.wallet.utils.constants.Constants.ONBOARDING_FETCH_INSTALL_SCRIPT_0002
 import com.infineon.secora.wallet.utils.constants.Constants.PENDING
 import com.infineon.secora.wallet.utils.constants.Constants.PNO_MDES
+import com.infineon.secora.wallet.utils.constants.Constants.PNO_RUPAY
 import com.infineon.secora.wallet.utils.constants.Constants.PNO_VTS
 import com.infineon.secora.wallet.utils.constants.Constants.PPSE
 import com.infineon.secora.wallet.utils.constants.Constants.REQUIRE_ADDITIONAL_AUTHENTICATION
-import com.infineon.secora.wallet.utils.constants.Constants.DELETE_SCRIPT
-import com.infineon.secora.wallet.utils.constants.Constants.NO_PENDING_TASK
 import com.infineon.secora.wallet.utils.constants.Constants.SCRIPT
 import com.infineon.secora.wallet.utils.constants.Constants.SCRIPT_DATA_NULL_OR_EMPTY
 import com.infineon.secora.wallet.utils.constants.Constants.SUCCESS_MESSAGE
@@ -113,9 +112,16 @@ import com.infineon.secora.wallet.utils.constants.Constants.TAG_85
 import com.infineon.secora.wallet.utils.constants.Constants.TAG_86
 import com.infineon.secora.wallet.utils.constants.Constants.TOKEN_IS_ALREADY_IN_DELETED_STATE
 import com.infineon.secora.wallet.utils.constants.JsonKey
-import com.infineon.secora.wearable.SecoraWearableSDK
+import com.infineon.secora.wallet.utils.helper.CasdCertificateHelper
+import com.infineon.secora.wallet.utils.helper.DigitizationDeleteFlowGate
+import com.infineon.secora.wallet.utils.helper.FcmSecureFlowCoordinator
+import com.infineon.secora.wallet.utils.helper.NfcScriptExecutionTracker
+import com.infineon.secora.wallet.utils.helper.PendingDeleteScriptExecutionGate
+import com.infineon.secora.wallet.utils.helper.PendingDeleteTaskResponseHelper
+import com.infineon.secora.wallet.utils.helper.ScriptDataParser
+import com.infineon.secora.wallet.utils.helper.SecureElementScriptCoordinator
+import com.infineon.secora.wallet.utils.helper.showSecure
 import com.infineon.secora.wearable.apdu.ApduResponsesItem
-import com.infineon.secora.wearable.cdcvm.CvmState
 import com.infineon.secora.wearable.nfc.ScriptExecutionCallback
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -137,9 +143,16 @@ class CardListFragment : BaseFragment() {
     private val logger: ApplicationLogger = getApplicationLogger(this::class.java.simpleName)
     private lateinit var binding: FragmentWalletCardListBinding
     private var nonDefaultCardCount = 0
-    private var paymentAppInstanceId: String? = null
+    private var wearableAppInstanceId: String? = null
     private var cardList: MutableList<CardList> = ArrayList()
     private var cardListDetail: List<CardDetails> = ArrayList()
+
+    /**
+     * True when the last card fetch answered with an empty list, so the "No cards" message may be shown. Stays false
+     * while the first fetch is running and when a fetch fails; reset when a fetch returns cards and when the wearable
+     * is cleared and the list is reloaded.
+     */
+    private var isCardListKnownEmpty = false
     private lateinit var activity: MainActivity
     private val imageMap: MutableMap<String?, Bitmap?> = mutableMapOf()
     private var isBleFlowInProgress = false
@@ -157,12 +170,27 @@ class CardListFragment : BaseFragment() {
         attemptOnboard = true
     )
 
+    /** Latest polled wearable status; null until the first poll. */
+    private var lastStatus: WearableStatus? = null
+
     /** Latest body presence, used by the Verify CTA's off-body gate. */
-    private var lastPresence: BodyPresenceTracker.Presence = BodyPresenceTracker.Presence.UNKNOWN
+    private val lastPresence: BodyPresenceTracker.Presence
+        get() = lastStatus?.presence ?: BodyPresenceTracker.Presence.UNKNOWN
 
     /** True while no wearable passcode is provisioned: the card list and add-card are gated off. */
     private var passcodeSetupRequired = false
     private var devicelocked = false
+
+    /**
+     * True while the cards have to stay hidden: no passcode or a locked wearable. A missing Bluetooth connection does
+     * not hide the cards (see [CardListGate.hidesCards]); use [resolveCardListGate] to know whether any gate applies.
+     */
+    private val isCardListGated: Boolean
+        get() = isAdded && CardListGate.hidesCards(passcodeSetupRequired, devicelocked)
+
+    private val navigatedFromAvailableDevice: Boolean by lazy {
+        arguments?.getBoolean(BundleKey.NAVIGATED_FROM_AVAILABLE_DEVICE, false) == true
+    }
 
     /** Thread-safe: card art is written from asset-fetch IO and read on the main thread in the list adapter. */
     private var dbImageMap: MutableMap<String, Bitmap> = ConcurrentHashMap()
@@ -173,10 +201,30 @@ class CardListFragment : BaseFragment() {
     private var digitizationReferenceNumber: String = ""
     private var isDeleteFlow = false
 
+    /** Card that is being removed after a failed redigitization, or null. */
+    private var redigitizeRemovalRef: String? = null
+    private val pendingDefaultCheckByToken = mutableMapOf<String, Pair<Boolean, Int>>()
+
     companion object {
         var isCardAdded: Boolean = false
         var shouldForceApiRefresh = false
         private var pendingAutoPromoteRemainingAfterDefaultDelete = false
+
+        /** Cards whose removal after a failed redigitization was started in this run of the app (once per card). */
+        private val redigitizeRemovalTried: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        /**
+         * Exact [AddPaymentCardViewModel] error messages thrown when a scheme's encryption
+         * certificate/public key is missing from the certificate store (RuPay, MDES, VTS). Only
+         * these should surface the "scheme is not supported" alert; other capture failures
+         * (e.g. user cancellation via back press) must fail silently as before.
+         */
+        private val MISSING_CERTIFICATE_ERROR_MESSAGES = setOf(
+            "RUPAY encryption certificate is not available. Please log in again.",
+            "Failed to build RUPAY tokenize encData. Please log in again.",
+            "MDES encryption certificate is not available. Please log in again.",
+            "VTS encryption certificate is not available. Please log in again."
+        )
 
         /**
          * Clears the stored default-card token when [deletedTokenRef] was the default.
@@ -219,10 +267,10 @@ class CardListFragment : BaseFragment() {
      * Job for collecting events from EventBus.
      */
     private var eventCollectorJob: Job? = null
-    private var cardDetails: CapturedCardDetail? = null
-    private var getPending: Boolean = false
+    private var cardDetails: CaptureCardDetailsResponse? = null
+    private var fetchPending: Boolean = false
 
-    private var getPendingTaskFromPrepSeFailure = false;
+    private var fetchPendingTasksFromPrepSeFailure = false;
     private var prepSeFailureStatusMessage = "";
     private var isNotificationPending = false
 
@@ -243,9 +291,13 @@ class CardListFragment : BaseFragment() {
             FcmSecureFlowCoordinator.isFlowInProgress() ||
             FcmSecureFlowCoordinator.isLoaderHoldActive()
 
-    /** True while add-card provisioning (pending task, capture, prepSE, or install script) owns the loader. */
+    /**
+     * True while add-card provisioning (pending task, capture, prepSE, or install script) or a redigitization step owns
+     * the loader. A redigitization receives pushes (`RE_DIGITIZE_PROVISION`) that would otherwise reload the card list,
+     * which swaps the loader for "Fetching cards" and hides it while the provisioning APDUs still run.
+     */
     private fun isAddCardLoaderOwner(): Boolean =
-        isAddCardFlowActive || isAddCardProvisioningFlow()
+        isAddCardFlowActive || isAddCardProvisioningFlow() || RedigitizeManager.coordinator.isRunning
 
     /** Hides the loader only when no secure or add-card flow is controlling it. */
     private fun dismissLoaderIfAllowed() {
@@ -341,7 +393,15 @@ class CardListFragment : BaseFragment() {
         updateBluetoothIconState()
         observePostDeleteRefreshRequests()
         statusChips = WearableStatusChips(binding.statusChips)
+        val savedSeId = StorageRepository.readString(PreferenceKey.DEVICE_SE_ID)
+        val passcodeKnownSet = StorageRepository.readBoolean(PreferenceKey.passcodeSetKey(savedSeId))
+
+        passcodeSetupRequired = !passcodeKnownSet && navigatedFromAvailableDevice
+        applyPasscodeSetupGate()
         statusMonitor.attach(viewLifecycleOwner, requireContext())
+        if (navigatedFromAvailableDevice) {
+            statusMonitor.requestPoll()
+        }
     }
 
     /**
@@ -352,15 +412,20 @@ class CardListFragment : BaseFragment() {
      */
     private fun onWearableStatus(status: WearableStatus) {
         if (!::binding.isInitialized || !::statusChips.isInitialized) return
-        lastPresence = status.presence
-
+        lastStatus = status
+        val cvm = status.cvm
+        if (cvm != null) {
+            val savedSeId = StorageRepository.readString(PreferenceKey.DEVICE_SE_ID)
+            val passcodeKnownSet = StorageRepository.readBoolean(PreferenceKey.passcodeSetKey(savedSeId))
+            passcodeSetupRequired = !passcodeKnownSet && (navigatedFromAvailableDevice || cvm.needsPasscodeSetup)
+            devicelocked = cvm.isBlocked
+        }
         // NFC: CDCVM is meaningless, so hide the pills and CTA but keep add-card available.
         if (status.isNfc) {
             statusChips.setVisible(false)
             binding.btnPasscodeCta.visibility = View.GONE
             binding.btnPasscodeCta.setOnClickListener(null)
             binding.imgAddCard.visibility = View.VISIBLE
-            setStatusChipsConnectEnabled(false)
             return
         }
 
@@ -368,23 +433,37 @@ class CardListFragment : BaseFragment() {
         statusChips.render(status)
 
         if (!status.connected) {
-            // Bluetooth off / disconnected: hide the CTA and "+"; tapping the pills runs connect.
+            // Bluetooth off / disconnected: hide the CTA and "+".
             binding.btnPasscodeCta.visibility = View.GONE
             binding.btnPasscodeCta.setOnClickListener(null)
             binding.imgAddCard.visibility = View.GONE
-            setStatusChipsConnectEnabled(true)
+            applyPasscodeSetupGate()
+            updateBluetoothIconState()
             return
         }
 
         // Connected: the pills are status only; drive the CTA + setup gate from the CVM state.
-        setStatusChipsConnectEnabled(false)
-        updatePasscodeCta(status.cvmState)
+        updateBluetoothIconState()
+        updatePasscodeCta(status)
     }
 
     /** True while a secure / add-card / connect flow owns the transport; the periodic read must wait. */
     private fun isTransportOwnedByFlow(): Boolean =
         isBleFlowInProgress || isAddCardLoaderOwner() || isFcmSecureFlowControllingLoader() ||
             SecureElementScriptCoordinator.isScriptRunning()
+
+    /** True while card-list should not push 0701/0702 or run extra CDCVM polls (add-card owns the link). */
+    private fun shouldDeferWatchSyncAndCvmPoll(): Boolean =
+        isAddCardFlowActive ||
+            isAddCardProvisioningFlow() ||
+            isBleFlowInProgress ||
+            SecureElementScriptCoordinator.isScriptRunning()
+
+    /** After [PayHostFssSync.onAddCardStarting] (FSS:62), tells the watch add-card failed (FSS:64). */
+    private fun notifyWatchAddCardFailedIfBle() {
+        if (isNFC()) return
+        PayHostFssSync.onAddCardFailed()
+    }
 
     /**
      * One-shot refresh after Terms client delete or FCM card-deleted scripts (while this screen is visible).
@@ -421,6 +500,10 @@ class CardListFragment : BaseFragment() {
      */
     private fun refreshCardListFromServer() {
         if (!isAdded) return
+        if (passcodeSetupRequired) {
+            applyPasscodeSetupGate()
+            return
+        }
         if (isFcmSecureFlowControllingLoader() || isAddCardLoaderOwner()) {
             logger.debug("Deferring refreshCardListFromServer until secure or add-card flow completes")
             shouldForceApiRefresh = true
@@ -471,12 +554,18 @@ class CardListFragment : BaseFragment() {
         inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?
     ): View {
         binding = FragmentWalletCardListBinding.inflate(inflater, container, false)
+        val savedSeId = StorageRepository.readString(PreferenceKey.DEVICE_SE_ID)
+        val passcodeKnownSet = StorageRepository.readBoolean(PreferenceKey.passcodeSetKey(savedSeId))
+        passcodeSetupRequired = !passcodeKnownSet && navigatedFromAvailableDevice
+        applyPasscodeSetupGate()
         setupActivityAndPreferences()
         setupDeviceInfo()
         setupListenersAndReceivers()
         setupBackPressedCallback()
-        lifecycleScope.launch {
-            handleCardDataInitialization()
+        if (!passcodeSetupRequired) {
+            lifecycleScope.launch {
+                handleCardDataInitialization()
+            }
         }
 
         setupSwipeRefreshListener()
@@ -493,32 +582,8 @@ class CardListFragment : BaseFragment() {
      * the shared device row by default, so this screen opts into showing it.
      */
     private fun setupWearableSettingsEntry() {
-        binding.selectedDevice.imgDeviceSettings.visibility = View.VISIBLE
-        binding.selectedDevice.imgDeviceSettings.setOnClickListener {
-            findNavController().navigate(R.id.wearableSettingFragment)
-        }
-    }
-
-    /**
-     * Makes the status-chip row the connect affordance while Bluetooth is off: tapping it runs the
-     * standard BLE connect flow and, once connected, re-reads the CVM state so the passcode CTA
-     * reappears. When [enabled] is false the row is inert status only.
-     */
-    private fun setStatusChipsConnectEnabled(enabled: Boolean) {
-        if (!::statusChips.isInitialized) return
-        val row = statusChips.root
-        if (enabled) {
-            row.isClickable = true
-            row.setOnClickListener {
-                ensureBleConnectedThenRun(
-                    onConnected = { statusMonitor.requestPoll() },
-                    blePromptNotRequired = true
-                )
-            }
-        } else {
-            row.setOnClickListener(null)
-            row.isClickable = false
-        }
+        showWearableSettingsEntry(binding.selectedDevice.imgDeviceSettings)
+        applyPasscodeSetupGate()
     }
 
     /**
@@ -530,35 +595,55 @@ class CardListFragment : BaseFragment() {
      * A null state (read failed) hides the button, since there is nothing actionable and the chips
      * already report the failure.
      */
-    private fun updatePasscodeCta(state: CvmState?) {
+    private fun updatePasscodeCta(status: WearableStatus) {
         if (!::binding.isInitialized) return
-        // Gate the card list / add-card while no passcode is provisioned (null state = leave as-is).
-        passcodeSetupRequired = state?.needsPasscodeSetup() == true
-        devicelocked = state?.isBlocked == true
+        val cvm = status.cvm
+        val savedSeId = StorageRepository.readString(PreferenceKey.DEVICE_SE_ID)
+        val passcodeKnownSet = StorageRepository.readBoolean(PreferenceKey.passcodeSetKey(savedSeId))
+        // Gate the card list / add-card while no passcode is provisioned (null cvm = leave as-is).
+        passcodeSetupRequired = !passcodeKnownSet &&
+            (navigatedFromAvailableDevice || (cvm?.needsPasscodeSetup ?: passcodeSetupRequired))
+        devicelocked = cvm?.isBlocked == true
         applyPasscodeSetupGate()
-        if (state == null) {
+
+        // Initial setup remains available after reset, even with no cards and off wrist.
+        if (passcodeSetupRequired) {
+            binding.btnPasscodeCta.setText(R.string.card_list_cta_set_passcode)
+            binding.btnPasscodeCta.setOnClickListener {
+                openPasscodeFlow(WearablePasscodeStep.SETUP)
+            }
+            binding.btnPasscodeCta.visibility = View.VISIBLE
+            return
+        }
+        val isCardListEmpty = cardList.isEmpty() && cardListDetail.isEmpty()
+        val isOffBody = status.presence == BodyPresenceTracker.Presence.OFF_BODY
+        if (cvm == null || CardListGate.hidesPasscodeCta(isCardListEmpty, isOffBody)) {
             binding.btnPasscodeCta.visibility = View.GONE
             binding.btnPasscodeCta.setOnClickListener(null)
             return
         }
         when {
-            state.isAuthenticated -> {
+            // Payments are "unlocked" only when the applet reports the user as verified AND the
+            // wearable's PA timer is still active — WearableStatus.verified already combines both,
+            // so we read it here rather than a raw applet flag to keep the CTA and the pill in
+            // agreement.
+            status.verified -> {
                 // Payments are already unlocked; no bottom action is needed, so hide the button.
                 binding.btnPasscodeCta.visibility = View.GONE
                 binding.btnPasscodeCta.setOnClickListener(null)
                 return
             }
 
-            state.needsPasscodeSetup() -> {
+            cvm.needsPasscodeSetup -> {
                 binding.btnPasscodeCta.setText(R.string.card_list_cta_set_passcode)
                 binding.btnPasscodeCta.setOnClickListener {
                     openPasscodeFlow(WearablePasscodeStep.SETUP)
                 }
             }
-            state.isBlocked -> {
+            cvm.isBlocked -> {
                 binding.btnPasscodeCta.setText(R.string.card_list_cta_clear_wallet)
                 binding.btnPasscodeCta.setOnClickListener {
-                    resetWearableWallet()
+                    showWearableResetConfirmDialog { resetFlowFetchCards(requireContext()) }
                 }
             }
 
@@ -578,40 +663,75 @@ class CardListFragment : BaseFragment() {
     }
 
     /**
-     * Applies the setup gate: while [passcodeSetupRequired] the card list, empty-state and the "+"
-     * add-card control are hidden and a "setup wearable passcode" message is shown; otherwise the
-     * message is hidden and the "+" is restored (the card-fetch logic manages the list itself).
+     * Applies the gate of the card list screen. While a [CardListGate] applies (no Bluetooth connection, no wearable
+     * passcode or a locked wearable) the card list, the empty state and the "+" add-card control are hidden and the
+     * matching message is shown; otherwise the messages are hidden, the "+" is restored and the list or the
+     * "No cards" message is shown as [showCardListUngated] decides.
      */
     private fun applyPasscodeSetupGate() {
         if (!::binding.isInitialized) return
-        if (passcodeSetupRequired) {
+        val gate = resolveCardListGate()
+        if (gate.isGated) showCardListGate(gate) else showCardListUngated()
+    }
+
+    /**
+     * Returns the [CardListGate] that applies now. The Bluetooth state is read live on every call, so a wearable
+     * that disconnects between two status polls is noticed.
+     */
+    private fun resolveCardListGate(): CardListGate = CardListGate.resolve(
+        bleDisconnected = !isNFC() && !BluetoothStateManager.isDeviceConnected(resolveCurrentSeId(), requireContext()),
+        passcodeSetupRequired = passcodeSetupRequired,
+        deviceLocked = devicelocked
+    )
+
+    /**
+     * Hides the card list and the "+" add-card control and shows the message of [gate].
+     *
+     * @param gate The gate to show; not [CardListGate.NONE].
+     */
+    private fun showCardListGate(gate: CardListGate) {
+        // No Bluetooth connection alone does not hide the cards: they are stored on the phone, so the list stays and
+        // only the add-card control is hidden. The connect message shows only when there is no list to show.
+        val keepCards = !isCardListGated && (binding.recyclerView.adapter?.itemCount ?: 0) > 0
+        val messageRes = if (keepCards) null else gate.messageRes
+        if (messageRes != null) {
+            binding.tvSetupPasscodeMessage.setText(messageRes)
             binding.tvSetupPasscodeMessage.visibility = View.VISIBLE
-            binding.tvDeviceLockedMessage.visibility = View.GONE
-            binding.imgAddCard.visibility = View.GONE
-            binding.tvTitle.visibility = View.INVISIBLE
-            binding.tvNoCards.visibility = View.GONE
-            binding.recyclerView.visibility = View.GONE
-            binding.swipeRefreshLayout.isRefreshing = false
-        } else if (devicelocked) {
-            binding.tvDeviceLockedMessage.visibility = View.VISIBLE
-            binding.tvSetupPasscodeMessage.visibility = View.GONE
-            binding.imgAddCard.visibility = View.GONE
-            binding.tvTitle.visibility = View.INVISIBLE
-            binding.tvNoCards.visibility = View.GONE
-            binding.recyclerView.visibility = View.GONE
-            binding.swipeRefreshLayout.isRefreshing = false
         } else {
-            binding.tvDeviceLockedMessage.visibility = View.GONE
             binding.tvSetupPasscodeMessage.visibility = View.GONE
-            binding.imgAddCard.visibility = View.VISIBLE
-
-            val showConnected = BluetoothStateManager.isBluetoothTurnedOn(requireContext())
-                && BluetoothStateManager.isDeviceConnected(seId, requireContext())
-
-            binding.tvTitle.visibility = if(showConnected) {
-                View.VISIBLE
-            } else  View.INVISIBLE
         }
+        binding.tvDeviceLockedMessage.visibility =
+            if (gate == CardListGate.DEVICE_LOCKED) View.VISIBLE else View.GONE
+        binding.imgAddCard.visibility = View.GONE
+        binding.tvTitle.visibility = View.INVISIBLE
+        binding.tvNoCards.visibility = View.GONE
+        binding.recyclerView.visibility = if (keepCards) View.VISIBLE else View.GONE
+        binding.swipeRefreshLayout.isRefreshing = false
+        binding.selectedDevice.imgDeviceSettings.visibility =
+            if (gate == CardListGate.PASSCODE_SETUP) View.VISIBLE else View.GONE
+    }
+
+    /**
+     * Hides the gate messages and restores the "+" add-card and the device settings controls. Shows the list when the
+     * adapter has cards, and the "No cards" message only once a fetch has returned an empty list
+     * ([isCardListKnownEmpty]); while loading or after a failed fetch neither is shown.
+     */
+    private fun showCardListUngated() {
+        binding.tvDeviceLockedMessage.visibility = View.GONE
+        binding.tvSetupPasscodeMessage.visibility = View.GONE
+        binding.imgAddCard.visibility = View.VISIBLE
+        binding.selectedDevice.imgDeviceSettings.visibility = View.VISIBLE
+
+        val showConnected =
+            BluetoothStateManager.isBluetoothTurnedOn(requireContext()) &&
+                BluetoothStateManager.isDeviceConnected(resolveCurrentSeId(), requireContext())
+
+        binding.tvTitle.visibility = if (showConnected) View.VISIBLE else View.INVISIBLE
+
+        val hasCards = (binding.recyclerView.adapter?.itemCount ?: 0) > 0
+        binding.recyclerView.visibility = if (hasCards) View.VISIBLE else View.GONE
+        // "No cards" only once a fetch has answered with an empty list: not while loading, not after a failed fetch.
+        binding.tvNoCards.visibility = if (!hasCards && isCardListKnownEmpty) View.VISIBLE else View.GONE
     }
 
     /**
@@ -639,7 +759,7 @@ class CardListFragment : BaseFragment() {
     private fun setupActivityAndPreferences() {
         activity = requireActivity() as MainActivity
         activity.supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        paymentAppInstanceId = StorageRepository.readString(PreferenceKey.PAYMENT_APP_INSTANCE_ID)
+        wearableAppInstanceId = StorageRepository.readString(PreferenceKey.PAYMENT_APP_INSTANCE_ID)
         seId = StorageRepository.readString(PreferenceKey.DEVICE_SE_ID)
     }
 
@@ -661,6 +781,7 @@ class CardListFragment : BaseFragment() {
     private fun setupListenersAndReceivers() {
         initListeners()
         updateAddCardInteractiveState()
+        observeRedigitizeFlow()
         eventCollectorJob = viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 EventBus.events.collect { event ->
@@ -697,7 +818,11 @@ class CardListFragment : BaseFragment() {
      * load card images, or clear invalid data.
      */
     private suspend fun handleCardDataInitialization() {
-        cardListDetail = StorageRepository.getUiCardListFromLocalDb(requireContext(), paymentAppInstanceId!!)
+        if (passcodeSetupRequired) {
+            applyPasscodeSetupGate()
+            return
+        }
+        cardListDetail = StorageRepository.getUiCardListFromLocalDb(requireContext(), wearableAppInstanceId!!)
 
         if (shouldForceApiRefresh) {
             if (isFcmSecureFlowControllingLoader()) {
@@ -717,7 +842,7 @@ class CardListFragment : BaseFragment() {
             loadCardImagesFromDatabase()
             setupCardListAdapter()
         } else {
-            StorageRepository.clearLocalCardsForPaymentApp(requireContext(), paymentAppInstanceId!!)
+            StorageRepository.clearLocalCardsForPaymentApp(requireContext(), wearableAppInstanceId!!)
             initView()
         }
     }
@@ -742,10 +867,17 @@ class CardListFragment : BaseFragment() {
      */
     private fun setupCardListAdapter() {
         try {
+            if (isCardListGated) {
+                applyPasscodeSetupGate()
+                return
+            }
             binding.tvSetupPasscodeMessage.visibility = View.GONE
+            binding.tvDeviceLockedMessage.visibility = View.GONE
             binding.tvTitle.visibility = View.VISIBLE
             binding.recyclerView.adapter = createCardAdapter()
             binding.recyclerView.visibility = View.VISIBLE
+            // No Bluetooth connection: keep the cards but hide the "+" and the connect message.
+            if (resolveCardListGate().isGated) applyPasscodeSetupGate()
         } catch (e: IndexOutOfBoundsException) {
             logger.debug("Exception during card data processing: $e")
             binding.recyclerView.visibility = View.GONE
@@ -780,6 +912,13 @@ class CardListFragment : BaseFragment() {
             }
             val card = cardListDetail.getOrNull(position) ?: return
 
+            val needsRedigitize = CardRedigitizeHelper.needsRedigitize(card)
+
+            if (needsRedigitize) {
+                handleRedigitizeCardClick(card)
+                return
+            }
+
             if (card.cardStatus == PENDING &&
                 card.cardDecision == REQUIRE_ADDITIONAL_AUTHENTICATION
             ) {
@@ -790,6 +929,208 @@ class CardListFragment : BaseFragment() {
         } catch (e: IndexOutOfBoundsException) {
             logger.debug("Exception :- $e")
         }
+    }
+
+    /**
+     * What the redigitization flow reports to this screen: the shared loader while a step runs, and the message at the
+     * end of a step (success, still with the scheme, failed).
+     */
+    private val redigitizeUi = object : RedigitizeUi {
+        /**
+         * Shows the loader while a redigitization step runs and hides it when the step ended. The loader is only hidden
+         * when this flow showed it, so the loader of another flow is left alone.
+         *
+         * @param inProgress True while a step runs.
+         * @param card Card of the step.
+         */
+        override fun onProgress(inProgress: Boolean, card: RedigitizeCard?) {
+            activity.runOnUiThread {
+                if (!isAdded) return@runOnUiThread
+                if (inProgress) {
+                    redigitizeLoaderShown = true
+                    activity.showLoading(true, getString(R.string.processing_redigitization))
+                } else if (redigitizeLoaderShown) {
+                    redigitizeLoaderShown = false
+                    activity.showLoading(false, "")
+                }
+            }
+        }
+
+        /**
+         * Tells the user how the step ended. This is called before [onProgress] reports the end, so the loader is
+         * handled here: after a success it passes straight to the card list reload (no moment without a loader); after
+         * a failure it is hidden before the message, and before the removal of the card, which shows its own.
+         *
+         * @param outcome How the step ended.
+         * @param card The card of the step, or null.
+         */
+        override fun onFinished(outcome: RedigitizeOutcome, card: RedigitizeCard?) {
+            activity.runOnUiThread {
+                if (!isAdded) {
+                    // The screen is gone: do not leave the loader of the flow behind.
+                    if (redigitizeLoaderShown && ::activity.isInitialized && !activity.isFinishing) {
+                        activity.showLoading(false, "")
+                    }
+                    redigitizeLoaderShown = false
+                    return@runOnUiThread
+                }
+                val keepLoaderForReload = outcome == RedigitizeOutcome.SUCCESS
+                if (redigitizeLoaderShown && !keepLoaderForReload) activity.showLoading(false, "")
+                redigitizeLoaderShown = false
+                val message = when (outcome) {
+                    RedigitizeOutcome.SUCCESS -> getString(R.string.card_redigitized_successfully)
+                    RedigitizeOutcome.PENDING -> getString(R.string.redigitize_pending)
+                    RedigitizeOutcome.FAILED -> getString(R.string.redigitize_failed)
+                    RedigitizeOutcome.FAILED_CARD_REMOVED -> getString(R.string.redigitize_failed_card_removed)
+                    RedigitizeOutcome.LIMIT_REACHED -> getString(R.string.redigitize_velocity_exceeded)
+                    RedigitizeOutcome.NOT_READY -> getString(R.string.redigitize_status_mismatch)
+                }
+                Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
+                when (outcome) {
+                    // The reload shows "Fetching cards" at once and hides the loader when the list is loaded.
+                    RedigitizeOutcome.SUCCESS -> refreshCardListFromServer()
+                    RedigitizeOutcome.FAILED_CARD_REMOVED ->
+                        card?.let { removeCardAfterFailedRedigitize(it.digitizationReferenceNumber, it.pnoType) }
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    /** Whether the loader on screen was shown by the redigitization flow. */
+    private var redigitizeLoaderShown = false
+
+    /**
+     * Attaches this screen to the redigitization flow while it is visible, so the flow shows its loader and result
+     * here and may start the provisioning on its own when the `RE_DIGITIZE_PROVISION` push arrives. A step that is
+     * already running shows its loader again; a result that ended while the screen was away is shown now.
+     */
+    private fun observeRedigitizeFlow() {
+        viewLifecycleOwner.lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                RedigitizeManager.attach(redigitizeUi)
+            }
+
+            override fun onStop(owner: LifecycleOwner) {
+                RedigitizeManager.detach(redigitizeUi)
+            }
+        })
+    }
+
+    /**
+     * Continues the redigitization of a card in the Redigitize state from the step its state calls for (initiate,
+     * scripts, Redigitize, wait for the provisioning push, provisioning APDUs, status report).
+     *
+     * The scripts run on the wearable, so without a Bluetooth link nothing starts (no loader, backend call or script).
+     * Bluetooth off shows the usual Bluetooth dialog; a wearable that is not connected asks "Would you like to
+     * reconnect?" and on Yes reconnects, then the redigitization starts.
+     *
+     * @param card The [CardDetails] selected for redigitization.
+     */
+    private fun handleRedigitizeCardClick(card: CardDetails) {
+        val digitizationRef = card.digitizationReferenceNumber ?: return
+        if (RedigitizeManager.coordinator.isRunning) {
+            logger.debug("Redigitize: card tap ignored, a redigitization is already running")
+            return
+        }
+        if (isNFC()) {
+            startRedigitization(digitizationRef)
+        } else {
+            ensureBleConnectedThenRun(
+                onConnected = { startRedigitization(digitizationRef) },
+                onCancelled = { logger.debug("Redigitize: card $digitizationRef tapped, not started: no Bluetooth link") }
+            )
+        }
+    }
+
+    /**
+     * Starts the redigitization flow for a card.
+     *
+     * @param digitizationRef Digitization reference number of the card.
+     */
+    private fun startRedigitization(digitizationRef: String) {
+        if (!isAdded) return
+        logger.debug("Redigitize: card $digitizationRef tapped")
+        viewLifecycleOwner.lifecycleScope.launch {
+            RedigitizeManager.coordinator.handleCardTap(digitizationRef)
+        }
+    }
+
+    /**
+     * Removes a card whose redigitization failed, like a failed add-card: the card status is set to DELETED on the
+     * backend (update card status) and the delete scripts it returns run on the wearable. The screen reloads the card
+     * list when this is done (see [finishRedigitizeRemovalIfNeeded]).
+     *
+     * @param ref Digitization reference number of the card.
+     * @param pnoType Payment network of the card; without it the card is not removed (the network is never guessed).
+     */
+    private fun removeCardAfterFailedRedigitize(ref: String, pnoType: String?) {
+        if (ref.isBlank() || redigitizeRemovalRef != null) return
+        val cardPnoType = pnoType?.takeIf { it.isNotBlank() } ?: run {
+            logger.error("Redigitize: card $ref not removed, its payment network is unknown")
+            return
+        }
+        redigitizeRemovalTried += ref
+        redigitizeRemovalRef = ref
+        logger.debug("Redigitize: removing card $ref after the failure")
+        deleteCard(DELETED_STATUS, ref, cardPnoType)
+    }
+
+    /**
+     * Removes the cards that a failed redigitization marked for removal and that were not removed yet: a failure inside
+     * the provisioning push handler, a removal that was interrupted, or a failed update card status call. It starts
+     * only when nothing else uses the wearable and the Bluetooth link is up (no prompts on a card list load), and only
+     * once per card in a run of the app.
+     *
+     * @param response The provisioned cards from the backend.
+     */
+    private fun removeCardsMarkedAfterFailedRedigitize(response: FetchProvisionedCardsResponse) {
+        val store = RedigitizeManager.store
+        val coordinator = RedigitizeManager.coordinator
+        val marked = response.cardList.filter {
+            val ref = it.digitizationReferenceNumber?.toString().orEmpty()
+            ref.isNotBlank() && store.isRemovalPending(ref) && ref != coordinator.runningRef
+        }
+        if (marked.isEmpty()) return
+        if (redigitizeRemovalRef != null || coordinator.isRunning ||
+            isAddCardFlowActive || isNotificationPending || isDeleteFlow
+        ) {
+            return
+        }
+        val seId = StorageRepository.readString(PreferenceKey.DEVICE_SE_ID)
+        if (isNFC() || !BluetoothStateManager.isBluetoothTurnedOn(requireContext()) ||
+            !BluetoothStateManager.isDeviceConnected(seId, requireContext())
+        ) {
+            logger.debug("Redigitize: card removal waits for a Bluetooth connection")
+            return
+        }
+        val card = marked.firstOrNull { redigitizeRemovalTried.add(it.digitizationReferenceNumber.toString()) } ?: return
+        removeCardAfterFailedRedigitize(card.digitizationReferenceNumber.toString(), card.pnoType)
+    }
+
+    /**
+     * Ends the removal of a card after a failed redigitization: hides the loader and reloads the card list. It does
+     * nothing when no such removal runs, so the other delete flows are not affected.
+     *
+     * @return `true` when a removal ended here.
+     */
+    private fun finishRedigitizeRemovalIfNeeded(): Boolean {
+        val ref = redigitizeRemovalRef ?: return false
+        redigitizeRemovalRef = null
+        logger.debug("Redigitize: removal of card $ref ended")
+        if (::activity.isInitialized && !activity.isFinishing) activity.showLoading(false, "")
+        shouldForceApiRefresh = true
+        refreshCardListFromServer()
+        return true
+    }
+
+    /**
+     * Forgets what the phone kept of the redigitization of a card the backend has set to DELETED.
+     *
+     * @param ref Digitization reference number of the card.
+     */
+    private fun forgetRemovedRedigitizeCard(ref: String) {
+        RedigitizeManager.store.clearAll(ref)
     }
 
     /**
@@ -823,6 +1164,7 @@ class CardListFragment : BaseFragment() {
             putString(BundleKey.PAN_SUFFIX, cardListDetail[position].dpanSuffix)
             putString(BundleKey.CARD_NICK_NAME, cardListDetail[position].cardNickname)
             putString(BundleKey.CUSTOM_URL, cardListDetail[position].customUrl)
+            putString(BundleKey.BANK_NAME, cardListDetail[position].bankName)
             putString(BundleKey.CONTACT_NUMBER, cardListDetail[position].contactNumber)
             putString(BundleKey.PRIVACY_POLICY_URL, cardListDetail[position].privacyPolicyURL)
             putString(BundleKey.CONTACT_WEBSITE, cardListDetail[position].contactWebsite)
@@ -856,7 +1198,7 @@ class CardListFragment : BaseFragment() {
         logger.debug("card.authenticationMethods : ${card.authenticationMethods.size}")
         if (card.authenticationMethods.isEmpty()) return
         val bundle = Bundle().apply {
-            putString(BundleKey.PAYMENT_APP_INSTANCE_ID, card.paymentAppInstanceId)
+            putString(BundleKey.PAYMENT_APP_INSTANCE_ID, card.wearableAppInstanceId)
             putString(BundleKey.DEVICE_NAME, binding.selectedDevice.textDeviceName.text.toString())
             putString(BundleKey.DIGITIZATION_REFERENCE_NUMBER, card.digitizationReferenceNumber)
             putString(BundleKey.PNO_TYPE, card.pnoType)
@@ -876,7 +1218,7 @@ class CardListFragment : BaseFragment() {
         logger.debug("card.authenticationMethods : ${card.authenticationMethods.size}")
         if (card.authenticationMethods.isEmpty()) return
         val bundle = Bundle().apply {
-            putString(BundleKey.PAYMENT_APP_INSTANCE_ID, paymentAppInstanceId)
+            putString(BundleKey.PAYMENT_APP_INSTANCE_ID, wearableAppInstanceId)
             putString(BundleKey.DEVICE_NAME, binding.selectedDevice.textDeviceName.text.toString())
             putString(BundleKey.DIGITIZATION_REFERENCE_NUMBER, card.digitizationReferenceNumber)
             putString(BundleKey.PNO_TYPE, card.pnoType)
@@ -919,7 +1261,7 @@ class CardListFragment : BaseFragment() {
         lifecycleScope.launch(AppDispatchers.IO) {
             try {
                 if (!isAdded) return@launch
-                paymentAppInstanceId?.let {
+                wearableAppInstanceId?.let {
                     fetchProvisionedCards(it)
                 }
             } finally {
@@ -946,12 +1288,12 @@ class CardListFragment : BaseFragment() {
      * Initiates the process to fetch all provisioned cards associated with
      * the given Payment App Instance ID.
      *
-     * @param paymentAppInstanceId The unique identifier for the payment app instance.
+     * @param wearableAppInstanceId The unique identifier for the wearable app instance.
      */
-    private suspend fun fetchProvisionedCards(paymentAppInstanceId: String) {
+    private suspend fun fetchProvisionedCards(wearableAppInstanceId: String) {
         val sdkResult = WalletRepository.fetchProvisionedCards(
             context = activity,
-            paymentAppInstanceId = paymentAppInstanceId
+            wearableAppInstanceId = wearableAppInstanceId
         )
 
         if (sdkResult.isSuccess) {
@@ -982,9 +1324,9 @@ class CardListFragment : BaseFragment() {
     /**
      * Handles successful retrieval of provisioned cards from the SDK.
      *
-     * @param response The response object received[GetProvisionCardResponse] from the SDK containing provisioned card data.
+     * @param response The response object received[FetchProvisionedCardsResponse] from the SDK containing provisioned card data.
      */
-    private suspend fun handleFetchCardsSuccess(response: GetProvisionCardResponse) {
+    private suspend fun handleFetchCardsSuccess(response: FetchProvisionedCardsResponse) {
         try {
             if (!isAdded) return
             val safeContext = context ?: return
@@ -1001,19 +1343,22 @@ class CardListFragment : BaseFragment() {
     }
 
     /**
-     * Processes the [GetProvisionCardResponse] received from the SDK
+     * Processes the [FetchProvisionedCardsResponse] received from the SDK
      * and determines whether to handle a successful response or an expired access token.
      *
      * @param response The response containing card data and status.
      * @param safeContext A non-null context used for further operations.
      */
-    private suspend fun handleFetchCardsResponse(response: GetProvisionCardResponse, safeContext: Context) {
+    private suspend fun handleFetchCardsResponse(response: FetchProvisionedCardsResponse, safeContext: Context) {
         when {
             response.statusMessage?.equals(
                 CommonResponse.SUCCESS.response,
                 ignoreCase = true
             ) == true -> {
                 handleSuccessfulCardResponse(response, safeContext)
+                StorageRepository.readString(PreferenceKey.PAYMENT_APP_INSTANCE_ID).takeIf { it.isNotBlank() }?.let {
+                    com.infineon.secora.wallet.watch.WatchCardListSyncCoordinator.scheduleReconcile(safeContext, it, "provisioned_cards")
+                }
             }
 
             else -> {
@@ -1039,7 +1384,7 @@ class CardListFragment : BaseFragment() {
      * @param safeContext The application context.
      */
     private suspend fun handleSuccessfulCardResponse(
-        response: GetProvisionCardResponse, safeContext: Context
+        response: FetchProvisionedCardsResponse, safeContext: Context
     ) {
         if (response.cardList.isNotEmpty()) {
             handleNonEmptyCardList(response, safeContext)
@@ -1058,8 +1403,14 @@ class CardListFragment : BaseFragment() {
      * @param response The SDK response containing provisioned cards.
      * @param safeContext The context used for UI updates.
      */
-    private fun handleNonEmptyCardList(response: GetProvisionCardResponse, safeContext: Context) {
+    private fun handleNonEmptyCardList(response: FetchProvisionedCardsResponse, safeContext: Context) {
         logger.debug("response.cardList.size : ${response.cardList.size}")
+        isCardListKnownEmpty = false
+        // The card list keeps the redigitization state of each card in sync (a missed push is caught up here).
+        RedigitizeManager.coordinator.syncStatuses(
+            response.cardList.map { it.digitizationReferenceNumber to it.redigitizationStatus }
+        )
+        removeCardsMarkedAfterFailedRedigitize(response)
         var isDefaultCardAvailable = false
         for (card in response.cardList) {
             StorageRepository.saveString(
@@ -1075,6 +1426,7 @@ class CardListFragment : BaseFragment() {
             val cardType = when (card.pnoType) {
                 PNO_MDES -> getString(R.string.master_card_)
                 PNO_VTS -> getString(R.string.visa)
+                PNO_RUPAY -> getString(R.string.rupay)
                 else -> ""
             }
 
@@ -1082,7 +1434,7 @@ class CardListFragment : BaseFragment() {
             logger.debug(":: isTransactionNotificationEnabled : ${card.isTransactionNotificationEnabled}")
 
             StorageRepository.saveBoolean(
-                key = PreferenceKey.updateTransactionNotificationKey(card.digitizationReferenceNumber.toString()),
+                key = PreferenceKey.enableTransactionNotificationKey(card.digitizationReferenceNumber.toString()),
                 value = card.isTransactionNotificationEnabled
             )
 
@@ -1135,7 +1487,7 @@ class CardListFragment : BaseFragment() {
      * - Default deleted with 2+ cards remaining: no automatic promotion.
      */
     private fun resolveCardToPromoteAsDefault(
-        response: GetProvisionCardResponse,
+        response: FetchProvisionedCardsResponse,
         isDefaultCardAvailable: Boolean
     ): CardList? {
         if (response.cardList.isEmpty() || isDefaultCardAvailable) return null
@@ -1168,10 +1520,12 @@ class CardListFragment : BaseFragment() {
      * Clears the stored default-card token when the deleted card was the default so the list refresh
      * can promote another card.
      */
-    private fun clearSavedDefaultIfDeleted(deletedTokenRef: String) {
-        if (onDefaultCardDeleted(deletedTokenRef, cardList.size)) {
+    private fun clearSavedDefaultIfDeleted(deletedTokenRef: String): Pair<Boolean, Int> {
+        val wasDefault = onDefaultCardDeleted(deletedTokenRef, cardList.size)
+        if (wasDefault) {
             logger.debug("Cleared saved default after deleting default card ref=$deletedTokenRef")
         }
+        return Pair(wasDefault, cardList.size)
     }
 
     /**
@@ -1180,15 +1534,22 @@ class CardListFragment : BaseFragment() {
      *
      * @param response The response containing card details.
      */
-    private fun setupCardListUI(response: GetProvisionCardResponse) {
-        StorageRepository.saveString(
-            PreferenceKey.DEFAULT_CARD_ID,
-            response.cardList[0].digitizationReferenceNumber.toString()
-        )
-        binding.tvSetupPasscodeMessage.visibility = View.GONE
-        binding.tvTitle.visibility = View.VISIBLE
-        binding.tvNoCards.visibility = View.GONE
+    private fun setupCardListUI(response: FetchProvisionedCardsResponse) {
+        if (response.cardList.isNotEmpty()) {
+            StorageRepository.saveString(
+                PreferenceKey.DEFAULT_CARD_ID,
+                response.cardList[0].digitizationReferenceNumber.toString()
+            )
+        }
         cardList = response.cardList
+        if (resolveCardListGate().isGated) {
+            applyPasscodeSetupGate()
+        } else {
+            binding.tvSetupPasscodeMessage.visibility = View.GONE
+            binding.tvDeviceLockedMessage.visibility = View.GONE
+            binding.tvTitle.visibility = View.VISIBLE
+            binding.tvNoCards.visibility = View.GONE
+        }
     }
 
     /**
@@ -1197,7 +1558,11 @@ class CardListFragment : BaseFragment() {
      * @param response The response containing the list of provisioned cards.
      * @param safeContext The application context.
      */
-    private suspend fun setupCardAdapter(response: GetProvisionCardResponse, safeContext: Context) {
+    private suspend fun setupCardAdapter(response: FetchProvisionedCardsResponse, safeContext: Context) {
+        if (isCardListGated) {
+            applyPasscodeSetupGate()
+            return
+        }
         val nicknameMap = StorageRepository.getNicknameMap(requireContext())
         adapter = AddCardAdapter(
             response.cardList,
@@ -1207,7 +1572,11 @@ class CardListFragment : BaseFragment() {
             imageMap = imageMap
         )
         binding.recyclerView.adapter = adapter
-        binding.recyclerView.visibility = View.VISIBLE
+        if (resolveCardListGate().isGated) {
+            applyPasscodeSetupGate()
+        } else {
+            binding.recyclerView.visibility = View.VISIBLE
+        }
     }
 
     /**
@@ -1218,7 +1587,7 @@ class CardListFragment : BaseFragment() {
      * @param safeContext The application context.
      */
     private fun handleCardClick(
-        response: GetProvisionCardResponse, position: Int, safeContext: Context
+        response: FetchProvisionedCardsResponse, position: Int, safeContext: Context
     ) {
         if (isLoginOlderThanSessionExpiryDuration()) {
             navigateToLoginScreen()
@@ -1240,11 +1609,11 @@ class CardListFragment : BaseFragment() {
      * @param safeContext The context used for preference operations.
      */
     private fun navigateToCardDetailFromResponse(
-        response: GetProvisionCardResponse, position: Int, safeContext: Context
+        response: FetchProvisionedCardsResponse, position: Int, safeContext: Context
     ) {
         lifecycleScope.launch {
             val cardNickName = StorageRepository.getNicknameForCard(
-                paymentAppInstanceId!!, cardList[position].dpanSuffix.toString(), safeContext
+                wearableAppInstanceId!!, cardList[position].dpanSuffix.toString(), safeContext
             )
             val bundle = createCardDetailBundle(response, position, cardNickName.toString())
             StorageRepository.saveString(
@@ -1265,7 +1634,7 @@ class CardListFragment : BaseFragment() {
      * @return A fully prepared [Bundle] with card information.
      */
     private fun createCardDetailBundle(
-        response: GetProvisionCardResponse, position: Int, cardNickName: String
+        response: FetchProvisionedCardsResponse, position: Int, cardNickName: String
     ): Bundle {
         return Bundle().apply {
             putBasicCardInfo(response, position, cardNickName)
@@ -1276,14 +1645,14 @@ class CardListFragment : BaseFragment() {
 
     /**
      * Extension function to populate a [Bundle] with basic card information
-     * extracted from the given [GetProvisionCardResponse].
+     * extracted from the given [FetchProvisionedCardsResponse].
      *
      * @param response The API response containing the list of cards that can be provisioned.
      * @param position The index of the selected card in the response list.
      * @param cardNickName The nickname assigned to the card by the user.
      */
     private fun Bundle.putBasicCardInfo(
-        response: GetProvisionCardResponse, position: Int, cardNickName: String
+        response: FetchProvisionedCardsResponse, position: Int, cardNickName: String
     ) {
         putString(BundleKey.DEVICE_NAME, binding.selectedDevice.textDeviceName.text.toString())
         putString(BundleKey.PNO_TYPE, response.cardList[position].pnoType)
@@ -1292,17 +1661,17 @@ class CardListFragment : BaseFragment() {
         putString(BundleKey.CARD_NICK_NAME, cardNickName)
         putString(BundleKey.CUSTOM_URL, response.cardList[position].productConfig?.customerServiceUrl)
         putString(BundleKey.EXP_DATE_PRINTED_IND, response.cardList[position].tokenInfo?.expDatePrintedInd)
-        putString(BundleKey.CARD_EXP_DATE, response.cardList[position].expirationDate)
+        putString(BundleKey.CARD_EXP_DATE, response.cardList[position].tokenInfo?.tokenExpiry ?: response.cardList[position].expirationDate)
     }
 
     /**
      * Extension function to populate a [Bundle] with card metadata details
-     * extracted from the given [GetProvisionCardResponse].
+     * extracted from the given [FetchProvisionedCardsResponse].
      *
      * @param response The API response containing a list of provisional cards.
      * @param position The index of the selected card within the response list.
      */
-    private fun Bundle.putCardMetadata(response: GetProvisionCardResponse, position: Int) {
+    private fun Bundle.putCardMetadata(response: FetchProvisionedCardsResponse, position: Int) {
         putString(BundleKey.CONTACT_NUMBER, response.cardList[position].cardMetaData?.contactNumber)
         putString(BundleKey.PRIVACY_POLICY_URL, response.cardList[position].cardMetaData?.privacyPolicyURL)
         putString(BundleKey.CONTACT_WEBSITE, response.cardList[position].cardMetaData?.contactWebsite)
@@ -1311,6 +1680,11 @@ class CardListFragment : BaseFragment() {
             response.cardList[position].cardMetaData?.termsAndConditionsURL
         )
         putString(BundleKey.CONTACT_EMAIL, response.cardList[position].cardMetaData?.contactEmail)
+        putString(
+            BundleKey.BANK_NAME,
+            response.cardList[position].cardMetaData?.contactName
+                ?: response.cardList[position].cardMetaData?.bankAppName
+        )
     }
 
     /**
@@ -1320,9 +1694,9 @@ class CardListFragment : BaseFragment() {
      * @param response The API response containing the list of cards that can be provisioned.
      * @param position The index of the selected card in the response list.
      */
-    private fun Bundle.putCardSpecificInfo(response: GetProvisionCardResponse, position: Int) {
+    private fun Bundle.putCardSpecificInfo(response: FetchProvisionedCardsResponse, position: Int) {
         when (response.cardList[position].pnoType) {
-            PNO_MDES -> putMDESCardInfo(response, position)
+            PNO_MDES, PNO_RUPAY -> putMDESCardInfo(response, position)
             PNO_VTS -> putVTSCardInfo(response, position)
         }
     }
@@ -1334,7 +1708,7 @@ class CardListFragment : BaseFragment() {
      * @param response The API response containing the list of cards that can be provisioned.
      * @param position The index of the selected card in the response list.
      */
-    private fun Bundle.putMDESCardInfo(response: GetProvisionCardResponse, position: Int) {
+    private fun Bundle.putMDESCardInfo(response: FetchProvisionedCardsResponse, position: Int) {
         putString(
             BundleKey.CONTACT_NUMBER, response.cardList[position].productConfig?.customerServicePhoneNumber
         )
@@ -1348,6 +1722,12 @@ class CardListFragment : BaseFragment() {
         putString(
             BundleKey.ASSET_ID, response.cardList[position].productConfig?.cardBackgroundCombinedAssetId
         )
+        putString(
+            BundleKey.BANK_NAME,
+            response.cardList[position].productConfig?.issuerName
+                ?: response.cardList[position].cardMetaData?.contactName
+                ?: response.cardList[position].cardMetaData?.bankAppName
+        )
     }
 
     /**
@@ -1357,7 +1737,7 @@ class CardListFragment : BaseFragment() {
      * @param response The API response containing the list of cards that can be provisioned.
      * @param position The index of the selected card in the response list.
      */
-    private fun Bundle.putVTSCardInfo(response: GetProvisionCardResponse, position: Int) {
+    private fun Bundle.putVTSCardInfo(response: FetchProvisionedCardsResponse, position: Int) {
         putString(
             BundleKey.ASSET_ID,
             response.cardList[position].cardMetaData?.cardData?.firstOrNull { it.contentType == "digitalCardArt" }?.guid
@@ -1365,11 +1745,11 @@ class CardListFragment : BaseFragment() {
     }
 
     /**
-     * Loads digital card images for all cards in the given [GetProvisionCardResponse].
+     * Loads digital card images for all cards in the given [FetchProvisionedCardsResponse].
      *
      * @param response The API response containing the list of cards to process.
      */
-    private fun loadCardImages(response: GetProvisionCardResponse) {
+    private fun loadCardImages(response: FetchProvisionedCardsResponse) {
         val cardsWithImages = response.cardList.filter { getAssetIdForCard(it) != null }
 
         if (cardsWithImages.isEmpty()) {
@@ -1407,6 +1787,14 @@ class CardListFragment : BaseFragment() {
         return when (card.pnoType) {
             PNO_MDES -> card.productConfig?.cardBackgroundCombinedAssetId
             PNO_VTS -> card.cardMetaData?.cardData?.firstOrNull { it.contentType == "digitalCardArt" }?.guid
+            PNO_RUPAY -> {
+                val rupayCardData = card.cardMetaData?.cardData
+                // Some issuers omit a DIGITAL_CARD_ART-tagged entry entirely (observed:
+                // COMBINED_BACKGROUND/CARD_ART_FOREGROUND only) - fall back to the first
+                // cardData entry
+                rupayCardData?.firstOrNull { it.contentType == CONTENT_TYPE_DIGITAL_CARD_ART_RUPAY }?.guid
+                    ?: rupayCardData?.firstOrNull()?.guid
+            }
             else -> null
         }
     }
@@ -1418,26 +1806,48 @@ class CardListFragment : BaseFragment() {
      * This method ensures a clean and user-friendly empty state.
      */
     private suspend fun handleEmptyCardList() {
-        paymentAppInstanceId?.takeIf { it.isNotBlank() }?.let { pid ->
+        com.infineon.secora.wallet.watch.WatchCardListSyncCoordinator.onLocalCardListChanged("empty_card_list")
+        wearableAppInstanceId?.takeIf { it.isNotBlank() }?.let { pid ->
             StorageRepository.clearLocalCardsForPaymentApp(activity.applicationContext, pid)
         }
         isDeletingFromPortal = false
+        isCardListKnownEmpty = true
         binding.recyclerView.adapter = null
         binding.recyclerView.visibility = View.GONE
         binding.tvTitle.visibility = View.INVISIBLE
-        if (passcodeSetupRequired || devicelocked) {
-            // No passcode yet: show the setup message instead of the "no cards" empty state.
+        if (resolveCardListGate().isGated) {
+            // Gated (no Bluetooth, no passcode or locked): show the gate message instead of the "no cards" empty state.
             applyPasscodeSetupGate()
         } else {
             val showConnected = BluetoothStateManager.isBluetoothTurnedOn(requireContext())
-                && BluetoothStateManager.isDeviceConnected(seId, requireContext())
+                && BluetoothStateManager.isDeviceConnected(resolveCurrentSeId(), requireContext())
 
             binding.tvTitle.visibility = if(showConnected) {
                 View.VISIBLE
             } else  View.INVISIBLE
             binding.tvNoCards.visibility = View.VISIBLE
         }
+        lastStatus?.let { updatePasscodeCta(it) }
+        wearableAppInstanceId?.takeIf { it.isNotBlank() }?.let { pid ->
+            val ctx = activity?.applicationContext ?: return@let
+            syncProvisionedCardsToWatchIfConnected(ctx, pid)
+        }
         dismissLoaderIfAllowed()
+    }
+
+    /**
+     * Pushes the local DB card list (source of truth = cloud/API via App UI) to the watch 0701/0702.
+     */
+    private suspend fun syncProvisionedCardsToWatchIfConnected(
+        context: Context,
+        paymentAppInstanceId: String,
+    ) {
+        if (resolveCardListGate().isGated || isAddCardFlowActive) return
+        if (!com.infineon.secora.wallet.watch.WatchCardListSyncCoordinator.canPushToWatch(context)) {
+            com.infineon.secora.wallet.watch.WatchCardListSyncCoordinator.markDirty("watch_sync_deferred_no_transport")
+            return
+        }
+        com.infineon.secora.wallet.watch.PayCardWatchSync.syncToWatchFromLocalDb(context, paymentAppInstanceId)
     }
 
     /**
@@ -1460,31 +1870,26 @@ class CardListFragment : BaseFragment() {
             statusDialog(activity, getString(R.string.card_list_setup_passcode_message))
             return
         }
+       if(!isNetworkAvailable(requireContext())){
+            // Cancelling the popup must not leave the add-card flow flagged as active.
+            resetAddCardFlowState()
+            confirmDataDialog(
+                resources.getString(R.string.data_enable)
+            )
+           return
+        }
         val isNfcFlow = isNFC()
         if (shouldIgnoreAddCardClick(isNfcFlow)) return
         if (!isNfcFlow && !BluetoothStateManager.isBluetoothTurnedOn(requireContext())) {
             logger.debug("Add Card: Mobile Bluetooth is turned OFF")
+            resetAddCardFlowState()
             statusDialog(activity, getString(R.string.bluetooth_not_turned_on))
             return
         }
-        viewLifecycleOwner.lifecycleScope.launch {
-            isAddCardFlowActive = true
-            updateAddCardInteractiveState()
-            PayHostFssSync.onAddCardStarting()
-            delay(50)
-            if (!isAdded || activity.isFinishing) {
-                resetAddCardFlowState()
-                PayHostFssSync.onAddCardFailed()
-                return@launch
-            }
-            prepareAddCardFlow()
-            if (handleAddCardPreconditions(isNfcFlow)) {
-                PayHostFssSync.onAddCardFailed()
-                return@launch
-            }
-            if (startNfcAddCardFlow(isNfcFlow)) return@launch
-            startBleAddCardFlow()
-        }
+        prepareAddCardFlow()
+        if (handleAddCardPreconditions(isNfcFlow)) return
+        if (startNfcAddCardFlow(isNfcFlow)) return
+        startBleAddCardFlow()
     }
 
     /**
@@ -1567,9 +1972,9 @@ class CardListFragment : BaseFragment() {
      */
     private fun startNfcAddCardFlow(isNfcFlow: Boolean): Boolean {
         if (!isNfcFlow) return false
-        logger.debug("NFC flow → directly calling getPendingTask")
+        logger.debug("NFC flow → directly calling fetchPendingTasks")
         cardDetails = null
-        getPendingTask(activity, seId ?: "", "")
+        fetchPendingTasks(activity, seId ?: "", "")
         return true
     }
 
@@ -1577,6 +1982,7 @@ class CardListFragment : BaseFragment() {
      * Ensures BLE is connected, then fetches pending tasks for the BLE add-card flow.
      */
     private fun startBleAddCardFlow() {
+        com.infineon.secora.wallet.PayHostFssSync.onAddCardStarting()
         isBleFlowInProgress = true
         updateAddCardInteractiveState()
         ensureBleConnectedThenRun(
@@ -1589,12 +1995,12 @@ class CardListFragment : BaseFragment() {
                 }
                 logger.debug("BLE connected → proceeding")
                 cardDetails = null
-                getPendingTask(activity, seId ?: "", "")
+                fetchPendingTasks(activity, seId ?: "", "")
             },
             onCancelled = {
                 logger.debug("User cancelled BLE connection dialog")
                 isBleFlowInProgress = false
-                PayHostFssSync.onAddCardFailed()
+                PayHostFssSync.onAddCardUserCancelled()
                 resetAddCardFlowState()
             }
         )
@@ -1622,7 +2028,7 @@ class CardListFragment : BaseFragment() {
         updateAddCardInteractiveState()
     }
 
-    /** Clears add-card flow flags and hides any loader left from getPendingTask / delete scripts. */
+    /** Clears add-card flow flags and hides any loader left from fetchPendingTasks / delete scripts. */
     private fun resetAddCardFlowState() {
         isAddCardFlowActive = false
         isNotificationPending = false
@@ -1638,6 +2044,7 @@ class CardListFragment : BaseFragment() {
      * get-pending / provisioning flow where [isNotificationPending] is still true.
      */
     private fun finishAbortedAddCardFlowIfNeeded(): Boolean {
+        if (finishRedigitizeRemovalIfNeeded()) return true
         if (!isAddCardFlowActive || isAddCardProvisioningFlow()) return false
         resetAddCardFlowState()
         if (shouldForceApiRefresh) {
@@ -1647,7 +2054,7 @@ class CardListFragment : BaseFragment() {
     }
 
     /**
-     * Runs getPending delete scripts without blocking Add Payment Card or showing loaders.
+     * Runs fetchPending delete scripts without blocking Add Payment Card or showing loaders.
      * Waits for any in-flight registration/FCM deletes first so BLE is not contended.
      * Capture-card UI can proceed while this coroutine is queued on [awaitIdle].
      */
@@ -1690,18 +2097,24 @@ class CardListFragment : BaseFragment() {
         lifecycleScope.launch {
             if (activity.isFinishing) return@launch
             dismissAddCardFlowLoading()
-            val sdkResult = WalletRepository.captureCardDetails(context = activity, paymentAppInstanceId = paymentAppInstanceId.toString())
+            val sdkResult = WalletRepository.captureCardDetails(context = activity, wearableAppInstanceId = wearableAppInstanceId.toString())
             if (sdkResult.isSuccess) {
-                sdkResult.response?.let { capturedCardDetail ->
-                    StorageRepository.saveString(PreferenceKey.PNO_TYPE, capturedCardDetail.pnoType)
-                    cardDetails = capturedCardDetail
-                    logger.debug("captureCardDetails onSuccess, CapturedCardDetail : $cardDetails")
+                sdkResult.response?.let { captureCardDetailsResponse ->
+                    StorageRepository.saveString(PreferenceKey.PNO_TYPE, captureCardDetailsResponse.pnoType)
+                    cardDetails = captureCardDetailsResponse
+                    logger.debug("captureCardDetails onSuccess, CaptureCardDetailsResponse : $cardDetails")
                     cardDetails?.let { handleAddCardClick(it) }
                 }
             } else {
                 logger.error("onError : ${sdkResult.errorMessage}")
                 if (!::activity.isInitialized || activity.isFinishing) return@launch
-                activity.runOnUiThread { resetAddCardFlowState() }
+                activity.runOnUiThread {
+                    notifyWatchAddCardFailedIfBle()
+                    resetAddCardFlowState()
+                    if (sdkResult.errorMessage in MISSING_CERTIFICATE_ERROR_MESSAGES) {
+                        deleteDialog(activity, getString(R.string.scheme_not_supported_message))
+                    }
+                }
             }
         }
     }
@@ -1733,21 +2146,29 @@ class CardListFragment : BaseFragment() {
         digitizationRefNumber: String?,
         onComplete: () -> Unit
     ) {
+        imageMap[assetId]?.let { cachedBitmap ->
+            // Already fetched this session (e.g. a prior list refresh) - reuse it instead of
+            // re-hitting the Asset API. AddCardAdapterDb binds dbImageMap, not imageMap, so keep
+            // them in sync here too.
+            dbImageMap[assetId] = cachedBitmap
+            onComplete()
+            return
+        }
         CoroutineScope(Dispatchers.IO).launch {
             val dRefForSdk = digitizationRefNumber?.trim().orEmpty()
             val ctx = activity.applicationContext
             val sdkResult = WalletRepository.fetchAsset(
                 context = ctx,
-                paymentAppInstanceId = paymentAppInstanceId.toString(),
-                digitizationReferenceNumber = dRefForSdk,
                 assetId = assetId,
+                digitizationReferenceNumber = dRefForSdk,
+                wearableAppInstanceId = wearableAppInstanceId.toString(),
                 isCardImage = true
             )
 
             if (sdkResult.isSuccess) {
-                sdkResult.response?.let { fetchAssetResponseBody ->
-                    if (!fetchAssetResponseBody.isInvalid() && fetchAssetResponseBody.statusMessage == CommonResponse.SUCCESS.response) {
-                        fetchAssetResponseBody.mediaContents.firstOrNull()?.data?.let { base64Image ->
+                sdkResult.response?.let { fetchAssetResponse ->
+                    if (!fetchAssetResponse.isInvalid() && fetchAssetResponse.statusMessage == CommonResponse.SUCCESS.response) {
+                        fetchAssetResponse.mediaContents.firstOrNull()?.data?.let { base64Image ->
                             val bitmapImage = ImageUtils.base64ToBitmap(base64Image)
                             imageMap[assetId] = bitmapImage
                             digitizationRefNumber?.trim()?.takeIf { it.isNotEmpty() }?.let { ref ->
@@ -1801,24 +2222,50 @@ class CardListFragment : BaseFragment() {
      */
     override fun onResume() {
         super.onResume()
+        com.infineon.secora.wallet.PayCardBusinessHost.watchAddCardHandler = {
+            if (isAdded) activity.runOnUiThread { if (isResumed) onAddCardClicked() }
+        }
+        if (!shouldDeferWatchSyncAndCvmPoll()) {
+            com.infineon.secora.wallet.watch.WatchPinBleSync.scheduleSyncAfterConnect(requireContext())
+        }
+        isCardDeletionInProgress = false
         if (!isAddCardFlowActive) {
             isBleFlowInProgress = false
+            dismissAddCardFlowLoading()
         }
         isNavigatingToAddCard = false
         updateAddCardInteractiveState()
         observeSecureElementScriptIdle()
         // Reflects a passcode that was set, verified or cleared while this screen was away.
-        statusMonitor.requestPoll()
+        if (!shouldDeferWatchSyncAndCvmPoll()) {
+            statusMonitor.requestPoll()
+        }
         if (shouldForceApiRefresh && !isAddCardLoaderOwner()) {
             refreshCardListFromServer()
         }
+
         lifecycleScope.launch {
+            if (!shouldDeferWatchSyncAndCvmPoll()) {
+                wearableAppInstanceId?.takeIf { it.isNotBlank() }?.let { pid ->
+                    val ctx = context ?: return@let
+                    withContext(Dispatchers.IO) {
+                        syncProvisionedCardsToWatchIfConnected(ctx.applicationContext, pid)
+                    }
+                }
+            }
+            if (isCardListGated) {
+                applyPasscodeSetupGate()
+                return@launch
+            }
             if (view != null && binding.recyclerView.adapter is AddCardAdapterDb &&
-                !paymentAppInstanceId.isNullOrBlank()
+                !wearableAppInstanceId.isNullOrBlank()
             ) {
                 cardListDetail =
-                    StorageRepository.getUiCardListFromLocalDb(requireContext(), paymentAppInstanceId!!)
+                    StorageRepository.getUiCardListFromLocalDb(requireContext(), wearableAppInstanceId!!)
                 binding.recyclerView.adapter = createCardAdapter()
+                if (resolveCardListGate().isGated) {
+                    applyPasscodeSetupGate()
+                }
             }
             if (::adapter.isInitialized && binding.recyclerView.adapter === adapter) {
                 val updatedNicknameMap = StorageRepository.getNicknameMap(requireContext()).toMutableMap()
@@ -1830,6 +2277,11 @@ class CardListFragment : BaseFragment() {
     /**
      * Cleans up when the Fragment view is destroyed by cancelling event collection.
      */
+    override fun onPause() {
+        com.infineon.secora.wallet.PayCardBusinessHost.watchAddCardHandler = null
+        super.onPause()
+    }
+
     override fun onDestroyView() {
         super.onDestroyView()
         suppressFcmCardRefresh = false
@@ -1862,6 +2314,15 @@ class CardListFragment : BaseFragment() {
         }
     }
 
+    /**
+     * Waits until the wearable is ready and then requests the pending delete task for a card. If the device does not
+     * become ready the loader is hidden and the delete flags are reset.
+     *
+     * @param activity Host activity used to control the loading indicator.
+     * @param tokenRefNumber Digitization reference number of the card to delete.
+     * @param paymentId Payment ID of the card.
+     * @param pnoType Payment network operator type of the card.
+     */
     private suspend fun requestPendingTaskForDeleteCard(
         activity: MainActivity,
         tokenRefNumber: String,
@@ -1869,11 +2330,10 @@ class CardListFragment : BaseFragment() {
         pnoType: String
     ) {
 
-        fetchSequenceNumberFromDevice(
-            onRetrieved = { currentSequenceCounter ->
-                logger.debug("currentSequenceCounter : $currentSequenceCounter")
+        runWhenDeviceReady(
+            onReady = {
                 lifecycleScope.launch {
-                    handleDeleteCardGetpendingTask(activity, tokenRefNumber, paymentId, pnoType, currentSequenceCounter)
+                    handleDeleteCardFetchPendingTasks(activity, tokenRefNumber, paymentId, pnoType)
                 }
             },
             onFailed = {
@@ -1888,22 +2348,30 @@ class CardListFragment : BaseFragment() {
 
     }
 
-    private suspend fun handleDeleteCardGetpendingTask(
+    /**
+     * Calls the wallet backend for the pending task of the card that is being deleted. On success the response goes
+     * to [handleDeleteCardPendingTaskSuccess]. On failure the delete flow ends, the loader is hidden and the error
+     * is shown.
+     *
+     * @param activity Host activity used for the SDK call and dialogs.
+     * @param tokenRefNumber Digitization reference number of the card to delete.
+     * @param paymentId Payment ID of the card.
+     * @param pnoType Payment network operator type of the card.
+     */
+    private suspend fun handleDeleteCardFetchPendingTasks(
         activity: MainActivity,
         tokenRefNumber: String,
         paymentId: String,
-        pnoType: String,
-        currentSequenceCounter: String
+        pnoType: String
     ) {
-        val seIdForRequest = resolveSeIdForPendingTask()
+        val seIdForRequest = resolveCurrentSeId()
         val safeDigitizeRef =
             tokenRefNumber.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
         logger.debug("CardListFragment : Calling Pending Task :")
-        val sdkResult = WalletRepository.getPendingTask(
+        val sdkResult = WalletRepository.fetchPendingTasks(
             context = activity,
             seId = seIdForRequest,
-            digitizationReferenceNumber = safeDigitizeRef.toString(),
-            currentSequenceCounter = currentSequenceCounter
+            digitizationReferenceNumber = safeDigitizeRef.toString()
         )
 
         if (sdkResult.isSuccess) {
@@ -1924,17 +2392,30 @@ class CardListFragment : BaseFragment() {
     }
 
     /**
-     * Resolves the secure element ID for pending-task API calls.
+     * Resolves the secure element ID of the current wearable, for the pending-task API calls and the Bluetooth
+     * connection checks.
      *
      * @return Fragment seId when set, otherwise the stored device seId preference.
      */
-    private fun resolveSeIdForPendingTask(): String {
+    private fun resolveCurrentSeId(): String {
         return seId?.takeIf { it.isNotBlank() }
             ?: StorageRepository.readString(PreferenceKey.DEVICE_SE_ID)
     }
 
+    /**
+     * Processes the pending-task response of a delete-card request. A success status runs the delete scripts over
+     * BLE or NFC, or treats the card as already deleted when the portal asked for the deletion and no script is
+     * pending. A no-pending-task response is also treated as already deleted, and anything else shows an error
+     * dialog.
+     *
+     * @param response The pending-task response, or null.
+     * @param activity Host activity used for the loader and dialogs.
+     * @param tokenRefNumber Digitization reference number of the card to delete.
+     * @param paymentId Payment ID of the card.
+     * @param pnoType Payment network operator type of the card.
+     */
     private suspend fun handleDeleteCardPendingTaskSuccess(
-        response: GetPendingResponse?,
+        response: FetchPendingTasksResponse?,
         activity: MainActivity,
         tokenRefNumber: String,
         paymentId: String,
@@ -2000,7 +2481,7 @@ class CardListFragment : BaseFragment() {
      * with one BLE retry per script ([attemptIndex] 0 then 1).
      */
     private fun executeDeleteScriptWithRetry(
-        response: GetPendingResponse,
+        response: FetchPendingTasksResponse,
         activity: MainActivity,
         tokenRefNumber: String,
         paymentId: String,
@@ -2009,7 +2490,7 @@ class CardListFragment : BaseFragment() {
         attemptIndex: Int
     ) {
         // Resolve seId from prefs when fragment's seId is null so we never send literal "null" in Acknowledge request
-        val seIdToUse = resolveSeIdForPendingTask()
+        val seIdToUse = resolveCurrentSeId()
         val deleteList = response.deleteScriptList
         val totalScripts = deleteList.size
         if (deleteList.isEmpty() || scriptIndex >= totalScripts) {
@@ -2056,7 +2537,7 @@ class CardListFragment : BaseFragment() {
                     logger.debug("ScriptHandler$message")
                 }
             })
-        scriptHandler.deleteScript(jsonBytes).thenAccept { success ->
+        scriptHandler.deleteScriptOnTarget(seIdToUse, jsonBytes).thenAccept { success ->
             logger.debug(
                 "delete card: Success=$success, BluetoothStateManager.isConnected=${BluetoothStateManager.isConnected} " +
                     "(script ${scriptIndex + 1}/$totalScripts, attempt ${attemptIndex + 1})"
@@ -2106,18 +2587,29 @@ class CardListFragment : BaseFragment() {
         seIdToUse: String,
         tokenRefNumber: String
     ) {
-        clearSavedDefaultIfDeleted(tokenRefNumber)
+        val (wasDefault, cardCountBeforeDelete) = pendingDefaultCheckByToken.remove(tokenRefNumber)
+            ?: (false to 0)
         PendingDeleteScriptExecutionGate.end(seIdToUse)
         activity.showLoading(true, "")
         clearInstallScriptPreference()
-        deleteDialog(activity, getString(R.string.text_card_deleted_successfully))
+        val message = if (wasDefault) {
+            when {
+                cardCountBeforeDelete == 2 -> getString(R.string.text_card_deleted_default_two_cards)
+                cardCountBeforeDelete > 2 -> getString(R.string.text_card_deleted_default_three_cards)
+                else -> getString(R.string.text_card_deleted_successfully)
+            }
+        } else {
+            getString(R.string.text_card_deleted_successfully)
+        }
+
+        deleteDialog(activity, message)
 
         logger.debug("seId---delete2->$seIdToUse")
         if (!isBleFlowInProgress || isNFC()) {
-            logger.debug("Calling getPendingTask after delete success")
-            getPendingTask(activity, seIdToUse, tokenRefNumber)
+            logger.debug("Calling fetchPendingTasks after delete success")
+            fetchPendingTasks(activity, seIdToUse, tokenRefNumber)
         } else {
-            logger.debug("Skipping duplicate getPendingTask call")
+            logger.debug("Skipping duplicate fetchPendingTasks call")
         }
     }
 
@@ -2135,7 +2627,7 @@ class CardListFragment : BaseFragment() {
     private fun handleDeleteScriptFailure(
         scriptIndex: Int,
         attemptIndex: Int,
-        response: GetPendingResponse,
+        response: FetchPendingTasksResponse,
         activity: MainActivity,
         tokenRefNumber: String,
         paymentId: String,
@@ -2195,7 +2687,7 @@ class CardListFragment : BaseFragment() {
      * @return A UTF-8 encoded byte array representing the decoded JSON object, or `null`
      * if decoding fails or data is missing.
      */
-    private fun extractJsonBytes(response: GetPendingResponse, scriptIndex: Int): ByteArray? {
+    private fun extractJsonBytes(response: FetchPendingTasksResponse, scriptIndex: Int): ByteArray? {
         return try {
             val scriptData = response.deleteScriptList.getOrNull(scriptIndex)?.scriptData
             if (scriptData.isNullOrEmpty()) {
@@ -2226,21 +2718,16 @@ class CardListFragment : BaseFragment() {
      * - On success, processes any `deleteScriptList` from response (BLE execution + per-script acknowledge).
      * - On error or empty response, stops the loading and optionally shows a message.
      */
-    private fun getPendingTask(
+    private fun fetchPendingTasks(
         activity: MainActivity, seId: String, digitizeRef: String
     ) {
-        fetchSequenceNumberFromDevice(
-            onRetrieved = { currentSequenceCounter ->
-                logger.debug("currentSequenceCounter : $currentSequenceCounter")
-                handleGetPendingTaskFlow(activity, seId, digitizeRef, currentSequenceCounter)
+        runWhenDeviceReady(
+            onReady = {
+                handleFetchPendingTasksFlow(activity, seId, digitizeRef)
             },
             onFailed = {
                 if (isAddCardFlowActive) {
                     resetAddCardFlowState()
-                    statusDialog(
-                        activity,
-                        getString(R.string.failed_to_add_card_bluetooth_connection_lost)
-                    )
                 }
             }
         )
@@ -2254,7 +2741,7 @@ class CardListFragment : BaseFragment() {
      *
      * @param activity The [MainActivity] used to display loading when not in add-card provisioning.
      */
-    private fun showGetPendingTaskLoading(activity: MainActivity) {
+    private fun showFetchPendingTasksLoading(activity: MainActivity) {
         if (isAddCardProvisioningFlow()) {
             showAddCardFlowLoading()
         } else {
@@ -2263,7 +2750,7 @@ class CardListFragment : BaseFragment() {
     }
 
     /**
-     * Handles a failed `getPendingTask` API response.
+     * Handles a failed `fetchPendingTasks` API response.
      *
      * Resets delete-flow and add-card state as needed, dismisses loading UI, and routes
      * session-expiry or other errors through [handleSessionOrError].
@@ -2271,11 +2758,11 @@ class CardListFragment : BaseFragment() {
      * @param activity The [MainActivity] used to hide loading on failure.
      * @param errorMessage The error message returned from the SDK.
      */
-    private fun handleGetPendingTaskFailure(activity: MainActivity, errorMessage: String) {
+    private fun handleFetchPendingTasksFailure(activity: MainActivity, errorMessage: String) {
         isDeleteFlow = false
-        val fromPrepSeFailure = getPendingTaskFromPrepSeFailure
-        if (getPendingTaskFromPrepSeFailure) {
-            getPendingTaskFromPrepSeFailure = false
+        val fromPrepSeFailure = fetchPendingTasksFromPrepSeFailure
+        if (fetchPendingTasksFromPrepSeFailure) {
+            fetchPendingTasksFromPrepSeFailure = false
         }
         if (isAddCardFlowActive && !fromPrepSeFailure) {
             resetAddCardFlowState()
@@ -2290,49 +2777,46 @@ class CardListFragment : BaseFragment() {
     /**
      * Invokes the pending-task API and dispatches success or failure handling.
      *
-     * Shows loading, calls [WalletRepository.getPendingTask], then processes the response
-     * on success or delegates to [handleGetPendingTaskFailure] on error.
+     * Shows loading, calls [WalletRepository.fetchPendingTasks], then processes the response
+     * on success or delegates to [handleFetchPendingTasksFailure] on error.
      *
      * @param activity The [MainActivity] context for loading and UI callbacks.
      * @param seId The Secure Element ID of the connected device.
      * @param digitizeRef The digitization reference number of the card.
-     * @param currentSequenceCounter Sequence counter obtained from the wearable.
      */
-    private fun handleGetPendingTaskFlow(
+    private fun handleFetchPendingTasksFlow(
         activity: MainActivity,
         seId: String,
-        digitizeRef: String,
-        currentSequenceCounter: String
+        digitizeRef: String
     ) {
         lifecycleScope.launch {
             if (activity.isFinishing) return@launch
-            showGetPendingTaskLoading(activity)
-            logger.debug("getPendingTask seid--->${seId}")
+            showFetchPendingTasksLoading(activity)
+            logger.debug("fetchPendingTasks seid--->${seId}")
 
-            val sdkResult = WalletRepository.getPendingTask(
+            val sdkResult = WalletRepository.fetchPendingTasks(
                 context = activity,
                 seId = seId,
-                digitizationReferenceNumber = digitizeRef,
-                currentSequenceCounter = currentSequenceCounter
+                digitizationReferenceNumber = digitizeRef
             )
 
             if (sdkResult.isSuccess) {
-                handleGetPendingTaskSuccess(sdkResult.response, activity, seId)
+                handleFetchPendingTasksSuccess(sdkResult.response, activity, seId)
             } else {
-                handleGetPendingTaskFailure(activity, sdkResult.errorMessage)
+                handleFetchPendingTasksFailure(activity, sdkResult.errorMessage)
             }
         }
     }
 
     /**
-     * Handles a successful response from the `getPendingTask` API call.
+     * Handles a successful response from the `fetchPendingTasks` API call.
      *
-     * @param response The response object[GetPendingResponse] received from the SDK.
+     * @param response The response object[FetchPendingTasksResponse] received from the SDK.
      * @param activity The [MainActivity] used for updating UI elements.
      * @param seId The Secure Element ID associated with the request.
      */
-    private fun handleGetPendingTaskSuccess(
-        response: GetPendingResponse?, activity: MainActivity, seId: String
+    private fun handleFetchPendingTasksSuccess(
+        response: FetchPendingTasksResponse?, activity: MainActivity, seId: String
     ) {
         isDeletingFromPortal = false
         val pendingDeleteScriptsPending = shouldRunPendingDeleteScripts(response)
@@ -2341,9 +2825,9 @@ class CardListFragment : BaseFragment() {
         }
         if (response != null) {
             if (response.statusMessage.isNullOrEmpty()) {
-                val fromPrepSeFailure = getPendingTaskFromPrepSeFailure
-                if (getPendingTaskFromPrepSeFailure) {
-                    getPendingTaskFromPrepSeFailure = false
+                val fromPrepSeFailure = fetchPendingTasksFromPrepSeFailure
+                if (fetchPendingTasksFromPrepSeFailure) {
+                    fetchPendingTasksFromPrepSeFailure = false
                 }
                 isDeleteFlow = false
                 if (isAddCardFlowActive && !fromPrepSeFailure) {
@@ -2352,35 +2836,35 @@ class CardListFragment : BaseFragment() {
                 return
             }
             activity.runOnUiThread {
-                handleGetPendingTaskResponse(response, activity, seId)
+                handleFetchPendingTasksResponse(response, activity, seId)
             }
         } else {
             isDeleteFlow = false
-            if (getPendingTaskFromPrepSeFailure) {
-                getPendingTaskFromPrepSeFailure = false
+            if (fetchPendingTasksFromPrepSeFailure) {
+                fetchPendingTasksFromPrepSeFailure = false
             }
         }
     }
 
     /**
-     * Evaluates the `GetPendingResponse` status and routes to the appropriate handler.
+     * Evaluates the `FetchPendingTasksResponse` status and routes to the appropriate handler.
      *
-     * @param response The parsed [GetPendingResponse] from the SDK.
+     * @param response The parsed [FetchPendingTasksResponse] from the SDK.
      * @param activity The [MainActivity] context for UI interactions.
      * @param seId The Secure Element ID linked to the task.
      */
-    private fun handleGetPendingTaskResponse(
-        response: GetPendingResponse, activity: MainActivity, seId: String
+    private fun handleFetchPendingTasksResponse(
+        response: FetchPendingTasksResponse, activity: MainActivity, seId: String
     ) {
         if (response.statusMessage == CommonResponse.SUCCESS.response) {
-            handleGetPendingTaskSuccessResponseFlow(response, activity, seId)
+            handleFetchPendingTasksSuccessResponseFlow(response, activity, seId)
             return
         }
         if (isAddCardProvisioningFlow() && PendingDeleteTaskResponseHelper.isNoPendingDeleteTask(response)) {
-            handleGetPendingTaskSuccessResponseFlow(response, activity, seId)
+            handleFetchPendingTasksSuccessResponseFlow(response, activity, seId)
             return
         }
-        handleGetPendingTaskNonSuccessResponse(response)
+        handleFetchPendingTasksNonSuccessResponse(response)
     }
 
     /**
@@ -2388,7 +2872,7 @@ class CardListFragment : BaseFragment() {
      *
      * @param response The get-pending API response, or null.
      */
-    private fun shouldRunPendingDeleteScripts(response: GetPendingResponse?): Boolean {
+    private fun shouldRunPendingDeleteScripts(response: FetchPendingTasksResponse?): Boolean {
         return response != null &&
             response.statusMessage == CommonResponse.SUCCESS.response &&
             response.deleteScriptList.isNotEmpty() &&
@@ -2403,13 +2887,13 @@ class CardListFragment : BaseFragment() {
      * @param activity The host [MainActivity].
      * @param seId Secure Element ID of the linked device.
      */
-    private fun handleGetPendingTaskSuccessResponseFlow(
-        response: GetPendingResponse,
+    private fun handleFetchPendingTasksSuccessResponseFlow(
+        response: FetchPendingTasksResponse,
         activity: MainActivity,
         seId: String
     ) {
-        if (getPendingTaskFromPrepSeFailure) {
-            getPendingTaskFromPrepSeFailure = false
+        if (fetchPendingTasksFromPrepSeFailure) {
+            fetchPendingTasksFromPrepSeFailure = false
         }
         if (response.deleteScriptList.isEmpty()) {
             isDeleteFlow = false
@@ -2421,7 +2905,7 @@ class CardListFragment : BaseFragment() {
         if (!isNFC()) {
             if (PendingDeleteScriptExecutionGate.isInProgress(seId)) {
                 logger.debug(
-                    "getPending delete scripts skipped; already running for seId=$seId"
+                    "fetchPending delete scripts skipped; already running for seId=$seId"
                 )
                 if (isAddCardProvisioningFlow()) {
                     navigateAddToCard()
@@ -2433,7 +2917,9 @@ class CardListFragment : BaseFragment() {
                 navigateAddToCard()
                 return
             }
-            executeDeleteScriptWithRetry(response.deleteScriptList, "", 0)
+            val tokenRef =
+                response.deleteScriptList.firstOrNull()?.digitizationReferenceNumber ?: ""
+            executeDeleteScriptWithRetry(response.deleteScriptList, tokenRef, 0)
             return
         }
         executePendingTaskScriptNfc(response, activity, seId)
@@ -2447,7 +2933,7 @@ class CardListFragment : BaseFragment() {
      * @param seId Secure Element ID of the linked device.
      */
     private fun executePendingTaskScriptNfc(
-        response: GetPendingResponse,
+        response: FetchPendingTasksResponse,
         activity: MainActivity,
         seId: String
     ) {
@@ -2458,7 +2944,7 @@ class CardListFragment : BaseFragment() {
      * Runs each NFC delete script from a prep-SE pending response in order (with one retry per script).
      */
     private fun runPrepSePendingDeleteNfcScript(
-        response: GetPendingResponse,
+        response: FetchPendingTasksResponse,
         activity: MainActivity,
         seId: String,
         scriptIndex: Int,
@@ -2493,7 +2979,7 @@ class CardListFragment : BaseFragment() {
 
         showNfcSheet(parentFragmentManager, onCancelClick = { navigateAddToCard() })
         NfcScriptExecutionTracker.onNfcScriptStarted()
-        SecoraWearableSDK.getInstance().getInterface().executeNfcOperation(
+        WearableSession.executeNfcOperation(
             activity,
             DELETE_SCRIPT,
             jsonBytes,
@@ -2512,7 +2998,7 @@ class CardListFragment : BaseFragment() {
                 }
 
                 override fun onApduProgress(request: String?, response: String?) {
-                    logger.debug("APDU REQUEST=$request \n RESPONSE=$response")
+                    logger.debug("APDU exchanged (reqLen=${request?.length ?: 0}, respLen=${response?.length ?: 0})")
                 }
 
                 override fun onSuccess(
@@ -2544,7 +3030,8 @@ class CardListFragment : BaseFragment() {
                         logger.debug("onError: $error")
                     }
                 }
-            }
+            },
+            deleteTargetSeId = seId
         )
     }
 
@@ -2554,7 +3041,7 @@ class CardListFragment : BaseFragment() {
      *
      * @param response The get-pending API response with a non-success status.
      */
-    private fun handleGetPendingTaskNonSuccessResponse(response: GetPendingResponse) {
+    private fun handleFetchPendingTasksNonSuccessResponse(response: FetchPendingTasksResponse) {
         if (shouldShowPrepSeFailureDialog(response)) return
         if (isDeleteFlow) {
             isDeleteFlow = false
@@ -2587,9 +3074,9 @@ class CardListFragment : BaseFragment() {
      * @param response The get-pending API response.
      * @return `true` when the prep-SE failure dialog was shown and further handling should stop.
      */
-    private fun shouldShowPrepSeFailureDialog(response: GetPendingResponse): Boolean {
-        if (!getPendingTaskFromPrepSeFailure) return false
-        getPendingTaskFromPrepSeFailure = false
+    private fun shouldShowPrepSeFailureDialog(response: FetchPendingTasksResponse): Boolean {
+        if (!fetchPendingTasksFromPrepSeFailure) return false
+        fetchPendingTasksFromPrepSeFailure = false
         if (response.statusCode != Constants.GET_DEVICE_PENDING_TASK_EMPTY_CODE) return false
         resetAddCardFlowState()
         statusDialog(activity, prepSeFailureStatusMessage)
@@ -2635,7 +3122,7 @@ class CardListFragment : BaseFragment() {
     }
 
     /**
-     * Acknowledges a pending task received from [getPendingTask] for a card.
+     * Acknowledges a pending task received from [fetchPendingTasks] for a card.
      *
      * This confirms that the pending operation (like deletion) can be completed, as per server request.
      *
@@ -2657,8 +3144,8 @@ class CardListFragment : BaseFragment() {
             val sdkResult = WalletRepository.acknowledgePendingTask(
                 context = activity,
                 seId = seId,
-                scriptId = scriptId,
-                digitizeRef = digitizeRef
+                scriptId = scriptId.toLong(),
+                digitizationReferenceNumber = digitizeRef
             )
 
             if (sdkResult.isSuccess) {
@@ -2673,11 +3160,11 @@ class CardListFragment : BaseFragment() {
     /**
      * Handles a successful response from the "Acknowledge Pending Task" API.
      *
-     * @param response The response object[AcknowledgeResponse] returned from the SDK.
+     * @param response The response object[AcknowledgePendingTaskResponse] returned from the SDK.
      * @param activity The [MainActivity] instance used for UI updates.
      */
     private fun handleAcknowledgePendingTaskSuccess(
-        response: AcknowledgeResponse?,
+        response: AcknowledgePendingTaskResponse?,
         activity: MainActivity
     ) {
         isDeletingFromPortal = false
@@ -2697,13 +3184,13 @@ class CardListFragment : BaseFragment() {
     /**
      * Handles the processed acknowledgment task response.
      *
-     * @param response The [AcknowledgeResponse] received from the SDK.
+     * @param response The [AcknowledgePendingTaskResponse] received from the SDK.
      */
-    private fun handleAcknowledgePendingTaskResponse(response: AcknowledgeResponse) {
+    private fun handleAcknowledgePendingTaskResponse(response: AcknowledgePendingTaskResponse) {
         when (response.statusMessage) {
             CommonResponse.SUCCESS.response -> {
                 // Success case - no action needed
-                if (getPending) {
+                if (fetchPending) {
                     cardDetails?.let { checkForDuplicateCard(it) }
                 }
             }
@@ -2735,6 +3222,7 @@ class CardListFragment : BaseFragment() {
             dialogViewBinding.txtTitle.text = context.getString(R.string.text_secora_wallet)
             dialogViewBinding.txtMessage.text = message
             dialogViewBinding.txtCancel.visibility = View.GONE
+            dialogViewBinding.view.visibility = View.GONE
             dialogViewBinding.txtOK.setOnClickListener {
                 alertDialog.dismiss()
             }
@@ -2750,7 +3238,7 @@ class CardListFragment : BaseFragment() {
      * @param targetCard The card to promote as default.
      */
     private fun checkAndSetCardAsDefault(
-        response: GetProvisionCardResponse,
+        response: FetchProvisionedCardsResponse,
         safeContext: Context,
         targetCard: CardList
     ) {
@@ -2774,7 +3262,7 @@ class CardListFragment : BaseFragment() {
      * Logic remains exactly the same as the original.
      */
     private fun handleDefaultOn(
-        response: GetProvisionCardResponse,
+        response: FetchProvisionedCardsResponse,
         safeContext: Context,
         activity: MainActivity,
         targetTokenRef: String,
@@ -2804,7 +3292,7 @@ class CardListFragment : BaseFragment() {
      * - Broadcasting default card change
      */
     private fun executePPSE(
-        response: GetProvisionCardResponse,
+        response: FetchProvisionedCardsResponse,
         safeContext: Context,
         activity: MainActivity,
         scriptHandler: ScriptHandler,
@@ -2855,7 +3343,7 @@ class CardListFragment : BaseFragment() {
                 cardListUiUpdateFlow(response, safeContext)
             })
             NfcScriptExecutionTracker.onNfcScriptStarted()
-            SecoraWearableSDK.getInstance().getInterface().executeNfcOperation(
+            WearableSession.executeNfcOperation(
                 activity,
                 PPSE,
                 null,
@@ -2874,7 +3362,7 @@ class CardListFragment : BaseFragment() {
                     }
 
                     override fun onApduProgress(request: String?, response: String?) {
-                        logger.debug("APDU REQUEST=$request \n RESPONSE=$response")
+                        logger.debug("APDU exchanged (reqLen=${request?.length ?: 0}, respLen=${response?.length ?: 0})")
                     }
 
                     override fun onSuccess(
@@ -2940,7 +3428,7 @@ class CardListFragment : BaseFragment() {
      * @param deviceKey Preference key used to persist the default-card token reference.
      */
     private fun setCardAsDefaultApiCall(
-        provisionCardResponse: GetProvisionCardResponse,
+        provisionCardResponse: FetchProvisionedCardsResponse,
         safeContext: Context,
         activity: MainActivity,
         currentTokenRef: String,
@@ -2955,10 +3443,10 @@ class CardListFragment : BaseFragment() {
 
             viewLifecycleOwner.lifecycleScope.launch(AppDispatchers.MAIN) {
                 if (sdkResult.isSuccess) {
-                    sdkResult.response?.let { defaultCardResponse ->
+                    sdkResult.response?.let { setCardAsDefaultResponse ->
                         activity.showLoading(true, getString(R.string.text_please_wait))
-                        if (!defaultCardResponse.statusMessage.isNullOrEmpty() &&
-                            defaultCardResponse.statusMessage == CommonResponse.SUCCESS.response &&
+                        if (!setCardAsDefaultResponse.statusMessage.isNullOrEmpty() &&
+                            setCardAsDefaultResponse.statusMessage == CommonResponse.SUCCESS.response &&
                             savedDefaultTokenRef != currentTokenRef
                         ) {
                             StorageRepository.saveString(deviceKey, currentTokenRef)
@@ -2982,15 +3470,21 @@ class CardListFragment : BaseFragment() {
      * @param safeContext Application context for database and SDK operations.
      */
     private fun cardListUiUpdateFlow(
-        provisionCardResponse: GetProvisionCardResponse,
+        provisionCardResponse: FetchProvisionedCardsResponse,
         safeContext: Context
     ) {
         viewLifecycleOwner.lifecycleScope.launch {
-            val pid = paymentAppInstanceId?.takeIf { it.isNotBlank() }
+            val pid = wearableAppInstanceId?.takeIf { it.isNotBlank() }
             if (pid != null) {
                 StorageRepository.saveProvisionedCardsToLocalDb(safeContext, pid, provisionCardResponse)
+                com.infineon.secora.wallet.watch.WatchCardListSyncCoordinator.onLocalCardListChanged(
+                    "cardListUiUpdateFlow",
+                )
                 cardListDetail = StorageRepository.getUiCardListFromLocalDb(safeContext, pid)
                 loadCardImagesFromDatabase()
+                withContext(Dispatchers.IO) {
+                    syncProvisionedCardsToWatchIfConnected(safeContext, pid)
+                }
             }
             setupCardListUI(provisionCardResponse)
             if (pid != null) {
@@ -3028,47 +3522,61 @@ class CardListFragment : BaseFragment() {
             })
     }
 
+    private val btStateListener: () -> Unit = {
+        if (isAdded) {
+            updateBluetoothIconState()
+            applyPasscodeSetupGate()
+            if (!shouldDeferWatchSyncAndCvmPoll()) {
+                com.infineon.secora.wallet.watch.WatchPinBleSync.scheduleSyncAfterConnect(requireContext())
+                wearableAppInstanceId?.takeIf { it.isNotBlank() }?.let { pid ->
+                    val ctx = context ?: return@let
+                    if (com.infineon.secora.wallet.watch.WatchCardListSyncCoordinator.canPushToWatch(ctx)) {
+                        com.infineon.secora.wallet.watch.WatchCardListSyncCoordinator.scheduleReconcile(
+                            ctx,
+                            pid,
+                            "ble_connected_card_reconcile",
+                        )
+                    }
+                }
+            }
+            // The status pills refresh via WearableStatusMonitor's own Bluetooth listener.
+        }
+    }
+
     /**
      * Lifecycle callback:
      * Registers Bluetooth UI state listener when Fragment becomes visible.
      */
     override fun onStart() {
         super.onStart()
-        BluetoothUiStateManager.register(requireContext()) {
-            if (isAdded) {
-                updateBluetoothIconState()
-                // The status pills refresh via WearableStatusMonitor's own Bluetooth listener.
-            }
-        }
+        BluetoothUiStateManager.register(requireContext(), btStateListener)
     }
 
     /**
      * Lifecycle callback:
-     * Registers Bluetooth UI state listener when Fragment becomes visible.
+     * Unregisters Bluetooth UI state listener when Fragment stops to avoid leaks.
      */
     override fun onStop() {
         super.onStop()
-        BluetoothUiStateManager.unregister {
-            updateBluetoothIconState()
-        }
+        BluetoothUiStateManager.unregister(btStateListener)
     }
 
     /**
-     * Updates Bluetooth icon: green when BT is on and the selected device (header) is connected, black when BT off or that device disconnected.
+     * Updates Bluetooth icon and connection status text in the header.
+     * When disconnected, the status row is clickable to reconnect.
      */
     private fun updateBluetoothIconState() {
         val selectedSeId = StorageRepository.readString(PreferenceKey.DEVICE_SE_ID)
-        val showConnected = BluetoothStateManager.isBluetoothTurnedOn(requireContext())
-            && BluetoothStateManager.isDeviceConnected(selectedSeId, requireContext())
-        val iconRes = if (isNFC())
-            R.drawable.icon_nfc
-        else if (showConnected) {
-            R.drawable.ic_bluetooth_connected
-        } else {
-            R.drawable.ic_bluetooth_disconnected
-        }
-        binding.selectedDevice.imgBluetooth.setImageResource(iconRes)
-        binding.selectedDevice.imgBluetooth.clearColorFilter()
+        bindConnectionStatus(
+            icon = binding.selectedDevice.imgBluetooth,
+            label = binding.selectedDevice.textConnectionStatus,
+            row = binding.selectedDevice.layoutConnectionStatus,
+            seId = selectedSeId,
+            onReconnect = {
+                statusMonitor.requestPoll()
+                updateBluetoothIconState()
+            }
+        )
     }
 
     /**
@@ -3077,15 +3585,18 @@ class CardListFragment : BaseFragment() {
      *
      * If all checks pass, it proceeds to verify duplicate cards.
      */
-    private fun handleAddCardClick(capturedCardDetail: CapturedCardDetail) {
+    private fun handleAddCardClick(captureCardDetailsResponse: CaptureCardDetailsResponse) {
         when {
             !isNetworkAvailable(requireContext()) -> {
+                // Cancelling the popup must not leave the add-card flow flagged as active.
+                resetAddCardFlowState()
                 confirmDataDialog(
                     resources.getString(R.string.data_enable)
                 )
             }
 
             !isNFC() && !isBluetoothReadyForWearable() -> {
+                resetAddCardFlowState()
                 statusDialog(
                     requireContext(), getString(R.string.bluetooth_not_turned_on)
                 )
@@ -3094,13 +3605,13 @@ class CardListFragment : BaseFragment() {
             !isNFC() && !BluetoothStateManager.isDeviceConnected(seId, requireContext()) -> {
                 ensureBleConnectedThenRun(
                     onConnected = {
-                        checkForDuplicateCard(capturedCardDetail)
+                        checkForDuplicateCard(captureCardDetailsResponse)
                     }
                 )
             }
 
             else -> {
-                checkForDuplicateCard(capturedCardDetail)
+                checkForDuplicateCard(captureCardDetailsResponse)
             }
         }
     }
@@ -3108,10 +3619,10 @@ class CardListFragment : BaseFragment() {
     /**
      * Checks if the entered card number already exists in the saved card list.
      */
-    private fun checkForDuplicateCard(capturedCardDetail: CapturedCardDetail) {
+    private fun checkForDuplicateCard(captureCardDetailsResponse: CaptureCardDetailsResponse) {
         CoroutineScope(Dispatchers.IO).launch {
             val isDuplicate = cardList.any { cardNum ->
-                cardNum.dpanSuffix == capturedCardDetail.maskedCardNumber.takeLast(4)
+                cardNum.dpanSuffix == captureCardDetailsResponse.maskedCardNumber.takeLast(4)
             }
 
             if (isDuplicate) {
@@ -3125,9 +3636,9 @@ class CardListFragment : BaseFragment() {
                 activity.showLoading(true, getString(R.string.text_please_wait))
                 logger.debug("prepSEApiCall: Initial BluetoothStateManager.isConnected = ${BluetoothStateManager.isConnected}")
 
-                fetchSequenceNumberFromDevice(
-                    onRetrieved = { currentSequenceCounter ->
-                        handlePrepSeFlow(capturedCardDetail, currentSequenceCounter)
+                runWhenDeviceReady(
+                    onReady = {
+                        handlePrepSeFlow(captureCardDetailsResponse)
                     },
                     onFailed = {
                         activity.showLoading(false, "")
@@ -3143,22 +3654,21 @@ class CardListFragment : BaseFragment() {
     /**
      * Continues add-card provisioning by calling prepare-secure-element with wearable metadata.
      *
-     * @param capturedCardDetail Card details captured from the wallet SDK.
-     * @param currentSequenceCounter Sequence counter read from the secure element.
+     * @param captureCardDetailsResponse Card details captured from the wallet SDK.
      */
-    private fun handlePrepSeFlow(capturedCardDetail: CapturedCardDetail, currentSequenceCounter: String) {
+    private fun handlePrepSeFlow(captureCardDetailsResponse: CaptureCardDetailsResponse) {
+        if (!isNFC()) {
+            isBleFlowInProgress = true
+        }
         lifecycleScope.launch {
             if (activity.isFinishing) return@launch
-            logger.debug("currentSequenceCounter : $currentSequenceCounter")
-            WalletRepository.syncOemDetailsFromPreferences(activity)
             val wearableName = StorageRepository.readString(PreferenceKey.DEVICE_NAME)
             val wearableModelIdHex = StorageRepository.readString(PreferenceKey.WEARABLE_MODEL_ID)
 
             callPrepareSecureElement(
-                capturedCardDetail = capturedCardDetail,
+                captureCardDetailsResponse = captureCardDetailsResponse,
                 wearableName = wearableName,
-                wearableModelIdHex = wearableModelIdHex,
-                currentSequenceCounter = currentSequenceCounter
+                wearableModelIdHex = wearableModelIdHex
             )
         }
     }
@@ -3167,22 +3677,20 @@ class CardListFragment : BaseFragment() {
      * Initiates secure element preparation for the given card and wearable.
      */
     private suspend fun callPrepareSecureElement(
-        capturedCardDetail: CapturedCardDetail,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
         wearableName: String,
-        wearableModelIdHex: String = "",
-        currentSequenceCounter: String
+        wearableModelIdHex: String = ""
     ) {
         val sdkResult = WalletRepository.prepareSecureElement(
             context = activity,
+            wearableAppInstanceId = wearableAppInstanceId ?: "",
             seId = seId ?: "",
-            paymentAppInstanceId = paymentAppInstanceId ?: "",
-            device = wearableName,
-            wearableModelIdHex = wearableModelIdHex,
-            currentSequenceCounter = currentSequenceCounter
+            deviceName = wearableName,
+            wearableDeviceModelId = wearableModelIdHex
         )
 
         if (sdkResult.isSuccess) {
-            handlePrepareSecureElementSuccess(sdkResult.response, capturedCardDetail)
+            handlePrepareSecureElementSuccess(sdkResult.response, captureCardDetailsResponse)
         } else {
             logger.debug("prepareSecureElement: Error, BluetoothStateManager.isConnected=${BluetoothStateManager.isConnected}")
             activity.showLoading(false, "")
@@ -3195,11 +3703,11 @@ class CardListFragment : BaseFragment() {
      *
      * This function processes the response, saves necessary data, and prepares the script for installation.
      *
-     * @param response The raw API response object[PrepSeResponseBody].
-     * @param capturedCardDetail The [CapturedCardDetail] being processed.
+     * @param response The raw API response object[PrepareSecureElementResponse].
+     * @param captureCardDetailsResponse The [CaptureCardDetailsResponse] being processed.
      */
     private fun handlePrepareSecureElementSuccess(
-        response: PrepSeResponseBody?, capturedCardDetail: CapturedCardDetail
+        response: PrepareSecureElementResponse?, captureCardDetailsResponse: CaptureCardDetailsResponse
     ) {
         if (response == null) {
             logger.debug("prepareSecureElement: Null response, BluetoothStateManager.isConnected=${BluetoothStateManager.isConnected}")
@@ -3224,7 +3732,7 @@ class CardListFragment : BaseFragment() {
 
         if (isVisaPno(response.pnoType)) {
             runPrepareSecureElementResponseOnUiThread(
-                response, createScriptHandler(), null, capturedCardDetail
+                response, createScriptHandler(), null, captureCardDetailsResponse
             )
             return
         }
@@ -3236,28 +3744,28 @@ class CardListFragment : BaseFragment() {
         }
         StorageRepository.saveString(PreferenceKey.INSTALL_SCRIPT, jsonString.contentToString())
         runPrepareSecureElementResponseOnUiThread(
-            response, createScriptHandler(), jsonString, capturedCardDetail
+            response, createScriptHandler(), jsonString, captureCardDetailsResponse
         )
     }
 
     /**
      * Handles the onboarding status that defers install-script delivery to get-pending.
      *
-     * When [PrepSeResponseBody.statusCode] is [ONBOARDING_FETCH_INSTALL_SCRIPT_0002], the backend
+     * When [PrepareSecureElementResponse.statusCode] is [ONBOARDING_FETCH_INSTALL_SCRIPT_0002], the backend
      * has not returned an install script in the prep-SE response. This method flags the flow as
-     * get-pending driven, records the failure message for later UI, and invokes [getPendingTask]
+     * get-pending driven, records the failure message for later UI, and invokes [fetchPendingTasks]
      * to retrieve the script asynchronously.
      *
-     * @param response The [PrepSeResponseBody] from the prepare-SE API.
+     * @param response The [PrepareSecureElementResponse] from the prepare-SE API.
      * @return `true` when the onboarding branch was taken and normal prep-SE handling must stop.
      */
-    private fun handleOnboardingFetchInstallScriptIfNeeded(response: PrepSeResponseBody): Boolean {
+    private fun handleOnboardingFetchInstallScriptIfNeeded(response: PrepareSecureElementResponse): Boolean {
         if (!response.statusCode.equals(ONBOARDING_FETCH_INSTALL_SCRIPT_0002)) return false
-        getPending = true
-        getPendingTaskFromPrepSeFailure = true
+        fetchPending = true
+        fetchPendingTasksFromPrepSeFailure = true
         prepSeFailureStatusMessage = response.statusMessage.toString()
         isNotificationPending = false
-        getPendingTask(activity, seId ?: "", "")
+        fetchPendingTasks(activity, seId ?: "", "")
         return true
     }
 
@@ -3267,21 +3775,21 @@ class CardListFragment : BaseFragment() {
      * Prep-SE callbacks may arrive off the UI thread; script execution and navigation must run on
      * the main looper. No-op if the fragment activity is not initialized or is finishing.
      *
-     * @param response The [PrepSeResponseBody] from the prepare-SE API.
+     * @param response The [PrepareSecureElementResponse] from the prepare-SE API.
      * @param scriptHandler [ScriptHandler] used for BLE install-script execution.
      * @param jsonString Decoded install-script JSON bytes, or `null` for Visa flows that skip local decoding.
-     * @param capturedCardDetail The [CapturedCardDetail] being provisioned.
+     * @param captureCardDetailsResponse The [CaptureCardDetailsResponse] being provisioned.
      */
     private fun runPrepareSecureElementResponseOnUiThread(
-        response: PrepSeResponseBody,
+        response: PrepareSecureElementResponse,
         scriptHandler: ScriptHandler,
         jsonString: ByteArray?,
-        capturedCardDetail: CapturedCardDetail,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
     ) {
         if (::activity.isInitialized && !activity.isFinishing) {
             activity.runOnUiThread {
                 handlePrepareSecureElementResponse(
-                    response, scriptHandler, jsonString, capturedCardDetail
+                    response, scriptHandler, jsonString, captureCardDetailsResponse
                 )
             }
         }
@@ -3294,26 +3802,26 @@ class CardListFragment : BaseFragment() {
         activity.showLoading(false, "")
         logger.debug("showStatusAndStopLoading: message=$message, BluetoothStateManager.isConnected=${BluetoothStateManager.isConnected}")
         if (isAddCardFlowActive) {
-            PayHostFssSync.onAddCardFailed()
+            notifyWatchAddCardFailedIfBle()
             resetAddCardFlowState()
         }
         statusDialog(activity, message)
     }
 
     /**
-     * Extracts and decodes the JSON installation script bytes from the [PrepSeResponseBody].
+     * Extracts and decodes the JSON installation script bytes from the [PrepareSecureElementResponse].
      *
      * The script data inside the Prep SE response is typically Base64-encoded.
      * In some cases, it may be double-encoded (Base64 within Base64), so this method
      * performs an additional decoding pass if necessary.
      *
-     * @param response The [PrepSeResponseBody] containing Base64-encoded script data.
+     * @param response The [PrepareSecureElementResponse] containing Base64-encoded script data.
      * @return A UTF-8 encoded [ByteArray] representing the decoded JSON script,
      *         or `null` if decoding or parsing fails.
      */
-    private fun extractJsonBytes(response: PrepSeResponseBody): ByteArray? {
+    private fun extractJsonBytes(response: PrepareSecureElementResponse): ByteArray? {
         return try {
-            logger.debug("extractJsonBytes--->Prepse script Response: ${Gson().toJson(response.script)}")
+            logger.debug("extractJsonBytes--->Prepse script Response: ${response.script?.size ?: 0} script(s)")
             val scriptData = Gson().toJson(response.script?.get(0)?.scriptData)
 
             val scriptData1 = response.script?.get(0)?.scriptData
@@ -3354,16 +3862,16 @@ class CardListFragment : BaseFragment() {
      * Depending on the response status, this method routes control to appropriate handlers such as
      * executing the DSEMS script, handling access token expiration, or showing an error message.
      *
-     * @param response The [PrepSeResponseBody] returned from the Prep SE API.
+     * @param response The [PrepareSecureElementResponse] returned from the Prep SE API.
      * @param scriptHandler The [ScriptHandler] used to execute DSEMS scripts.
      * @param jsonString The JSON byte array representing the installation script.
-     * @param capturedCardDetail The [CapturedCardDetail] being processed.
+     * @param captureCardDetailsResponse The [CaptureCardDetailsResponse] being processed.
      */
     private fun handlePrepareSecureElementResponse(
-        response: PrepSeResponseBody,
+        response: PrepareSecureElementResponse,
         scriptHandler: ScriptHandler,
         jsonString: ByteArray?,
-        capturedCardDetail: CapturedCardDetail,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
     ) {
         if (response.statusCode == CommonResponse.TOKEN_CONNECTOR_SERVICE_WEARABLE_0001.response) {
             handlePrepSeWearableTokenExpired()
@@ -3372,7 +3880,7 @@ class CardListFragment : BaseFragment() {
 
         when (response.statusMessage) {
             CommonResponse.SUCCESS.response -> handlePrepSeSuccessStatus(
-                response, scriptHandler, jsonString, capturedCardDetail
+                response, scriptHandler, jsonString, captureCardDetailsResponse
             )
 
             CommonResponse.DSEMS_SCRIPT_NOT_FOUND.response -> {
@@ -3414,25 +3922,25 @@ class CardListFragment : BaseFragment() {
      * Mastercard (MDES) runs the install script over NFC or BLE via [executeNfcInstallScript] or
      * [handleSuccessResponse] respectively.
      *
-     * @param response The successful [PrepSeResponseBody] from prepare-SE.
+     * @param response The successful [PrepareSecureElementResponse] from prepare-SE.
      * @param scriptHandler [ScriptHandler] for BLE script execution.
      * @param jsonString Decoded install-script JSON bytes for MDES BLE flows.
-     * @param capturedCardDetail The [CapturedCardDetail] being provisioned.
+     * @param captureCardDetailsResponse The [CaptureCardDetailsResponse] being provisioned.
      */
     private fun handlePrepSeSuccessStatus(
-        response: PrepSeResponseBody,
+        response: PrepareSecureElementResponse,
         scriptHandler: ScriptHandler,
         jsonString: ByteArray?,
-        capturedCardDetail: CapturedCardDetail,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
     ) {
         if (isVisaPno(response.pnoType)) {
-            proceedToCheckEligibilityFromPrepSe(response, capturedCardDetail)
+            proceedToCheckEligibilityFromPrepSe(response, captureCardDetailsResponse)
             return
         }
         if (!isNFC()) {
-            handleSuccessResponse(scriptHandler, jsonString, response, capturedCardDetail)
+            handleSuccessResponse(scriptHandler, jsonString, response, captureCardDetailsResponse)
         } else {
-            executeNfcInstallScript(response, jsonString, capturedCardDetail)
+            executeNfcInstallScript(response, jsonString, captureCardDetailsResponse)
         }
     }
 
@@ -3442,21 +3950,23 @@ class CardListFragment : BaseFragment() {
      * Shows the NFC sheet, streams APDU progress for logging, and on success extracts TLV tags 85/86
      * before calling [handleAddMCMSuccess]. Failures route to [handleAddMCMFailure].
      *
-     * @param response The [PrepSeResponseBody] from the prepare-SE API.
+     * @param response The [PrepareSecureElementResponse] from the prepare-SE API.
      * @param jsonString Decoded install-script JSON bytes to send to the secure element.
-     * @param capturedCardDetail The [CapturedCardDetail] being provisioned.
+     * @param captureCardDetailsResponse The [CaptureCardDetailsResponse] being provisioned.
      */
     private fun executeNfcInstallScript(
-        response: PrepSeResponseBody,
+        response: PrepareSecureElementResponse,
         jsonString: ByteArray?,
-        capturedCardDetail: CapturedCardDetail,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
     ) {
         val nfcApduResponses = mutableListOf<String>()
         showNfcSheet(parentFragmentManager, onCancelClick = {
-            findNavController().navigate(R.id.cardListFragment)
+            if (isAddCardFlowActive) {
+                resetAddCardFlowState()
+            }
         })
         NfcScriptExecutionTracker.onNfcScriptStarted()
-        SecoraWearableSDK.getInstance().getInterface().executeNfcOperation(
+        WearableSession.executeNfcOperation(
             activity,
             SCRIPT,
             jsonString,
@@ -3483,7 +3993,7 @@ class CardListFragment : BaseFragment() {
                 }
 
                 override fun onApduProgress(request: String?, response: String?) {
-                    logger.debug("APDU REQUEST=$request \n RESPONSE=$response")
+                    logger.debug("APDU exchanged (reqLen=${request?.length ?: 0}, respLen=${response?.length ?: 0})")
                     if (!response.isNullOrBlank()) {
                         nfcApduResponses.add(response)
                     }
@@ -3502,7 +4012,7 @@ class CardListFragment : BaseFragment() {
                     val (tag85, tag86) = extractTag85And86FromHexResponses(nfcApduResponses)
                     handleAddMCMSuccess(
                         response,
-                        capturedCardDetail,
+                        captureCardDetailsResponse,
                         response.tlvA6,
                         tag85,
                         tag86,
@@ -3525,13 +4035,13 @@ class CardListFragment : BaseFragment() {
      * shows the add-MCM error dialog.
      *
      * @param executionResult The [ScriptExecutionResult] from [ScriptHandler.executeScript].
-     * @param response The [PrepSeResponseBody] from the prepare-SE API.
-     * @param capturedCardDetail The [CapturedCardDetail] being provisioned.
+     * @param response The [PrepareSecureElementResponse] from the prepare-SE API.
+     * @param captureCardDetailsResponse The [CaptureCardDetailsResponse] being provisioned.
      */
     private fun onAddCardScriptExecutionComplete(
         executionResult: ScriptExecutionResult,
-        response: PrepSeResponseBody,
-        capturedCardDetail: CapturedCardDetail
+        response: PrepareSecureElementResponse,
+        captureCardDetailsResponse: CaptureCardDetailsResponse
     ) {
         if (!isAdded) return
         logger.debug(
@@ -3543,7 +4053,7 @@ class CardListFragment : BaseFragment() {
             val (tag85, tag86) = Utils.generateTag85And86(executionResult)
             handleAddMCMSuccess(
                 response,
-                capturedCardDetail,
+                captureCardDetailsResponse,
                 response.tlvA6,
                 tag85,
                 tag86,
@@ -3562,22 +4072,24 @@ class CardListFragment : BaseFragment() {
      *
      * @param scriptHandler The [ScriptHandler] responsible for executing the installation script.
      * @param jsonString The byte array representing the installation script data.
-     * @param response The [PrepSeResponseBody] object containing API response data.
-     * @param capturedCardDetail The [CapturedCardDetail] being processed.
+     * @param response The [PrepareSecureElementResponse] object containing API response data.
+     * @param captureCardDetailsResponse The [CaptureCardDetailsResponse] being processed.
      */
     private fun handleSuccessResponse(
         scriptHandler: ScriptHandler,
         jsonString: ByteArray?,
-        response: PrepSeResponseBody,
-        capturedCardDetail: CapturedCardDetail
+        response: PrepareSecureElementResponse,
+        captureCardDetailsResponse: CaptureCardDetailsResponse
     ) {
         viewLifecycleOwner.lifecycleScope.launch {
             SecureElementScriptCoordinator.awaitIdle()
             if (!isAdded || activity.isFinishing) return@launch
             activity.showLoading(true, getString(R.string.text_please_wait))
-            scriptHandler.executeScript(jsonString).thenAccept { executionResult ->
+            // First BLE command of add card. If the wearable refuses it (error response) the link is still healthy,
+            // so the failure is reported without resetting the Bluetooth connection.
+            scriptHandler.executeScript(jsonString, keepLinkOnWearableError = true).thenAccept { executionResult ->
                 activity.runOnUiThread {
-                    onAddCardScriptExecutionComplete(executionResult, response, capturedCardDetail)
+                    onAddCardScriptExecutionComplete(executionResult, response, captureCardDetailsResponse)
                 }
             }.exceptionally { throwable ->
                 activity.runOnUiThread {
@@ -3633,10 +4145,10 @@ class CardListFragment : BaseFragment() {
     /**
      * Handles an MCM (Mobile Card Management) script execution failure by showing an error dialog.
      *
-     * @param response The [PrepSeResponseBody] representing the failed response data.
+     * @param response The [PrepareSecureElementResponse] representing the failed response data.
      */
     private fun handleAddMCMFailure(
-        response: PrepSeResponseBody,
+        response: PrepareSecureElementResponse,
         throwable: Throwable? = null
     ) {
         clearInstallScriptPreference()
@@ -3658,7 +4170,7 @@ class CardListFragment : BaseFragment() {
      * @param pnoType Payment network operator type (MDES or VTS).
      */
     private fun showAddMCMFailureDialog(digitizationRef: String, pnoType: String) {
-        PayHostFssSync.onAddCardFailed()
+        notifyWatchAddCardFailedIfBle()
         if (isAddCardFlowActive) {
             resetAddCardFlowState()
         }
@@ -3672,13 +4184,13 @@ class CardListFragment : BaseFragment() {
      * dialog immediately; transient disconnects offer a BLE reconnect prompt before retrying via
      * [retryAddMCMScriptAfterBleReconnect].
      *
-     * @param response The [PrepSeResponseBody] from the prepare-SE API.
+     * @param response The [PrepareSecureElementResponse] from the prepare-SE API.
      * @param throwable The execution error, if any.
      * @param digitizationRef Digitization reference number used for cleanup on confirm.
      * @param pnoType Payment network operator type (MDES or VTS).
      */
     private fun handleAddMCMFailureBle(
-        response: PrepSeResponseBody,
+        response: PrepareSecureElementResponse,
         throwable: Throwable?,
         digitizationRef: String,
         pnoType: String,
@@ -3716,12 +4228,12 @@ class CardListFragment : BaseFragment() {
      * Re-extracts script bytes from [response] and delegates to [handleSuccessResponse]. Aborts the
      * add-card flow when card details or script data are unavailable.
      *
-     * @param response The [PrepSeResponseBody] from the original prepare-SE call.
+     * @param response The [PrepareSecureElementResponse] from the original prepare-SE call.
      * @param digitizationRef Digitization reference number used for cleanup on abort.
      * @param pnoType Payment network operator type (MDES or VTS).
      */
     private fun retryAddMCMScriptAfterBleReconnect(
-        response: PrepSeResponseBody,
+        response: PrepareSecureElementResponse,
         digitizationRef: String,
         pnoType: String,
     ) {
@@ -3745,15 +4257,15 @@ class CardListFragment : BaseFragment() {
      * Continues to eligibility check directly after prepSE when no install script is executed (Visa/VTS).
      */
     private fun proceedToCheckEligibilityFromPrepSe(
-        response: PrepSeResponseBody,
-        capturedCardDetail: CapturedCardDetail,
+        response: PrepareSecureElementResponse,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
     ) {
         lifecycleScope.launch {
             if (activity.isFinishing) return@launch
 
             val sdkResult = WalletRepository.checkEligibility(
                 context = activity,
-                paymentAppInstanceId = paymentAppInstanceId ?: "",
+                wearableAppInstanceId = wearableAppInstanceId ?: "",
                 digitizationReferenceNumber = response.digitizationReferenceNumber.toString(),
                 tlvA6 = response.tlvA6,
                 tag85 = null,
@@ -3763,7 +4275,7 @@ class CardListFragment : BaseFragment() {
             if (sdkResult.isSuccess) {
                 handleCheckEligibilitySuccess(
                     sdkResult.response,
-                    capturedCardDetail,
+                    captureCardDetailsResponse,
                     response.digitizationReferenceNumber.toString(),
                     sdScript = null,
                     pnoType = response.pnoType.toString()
@@ -3780,16 +4292,16 @@ class CardListFragment : BaseFragment() {
     /**
      * Handles a successful MCM (Mobile Card Management) script execution and initiates an eligibility check.
      *
-     * @param response The [PrepSeResponseBody] containing digitization and card details.
-     * @param capturedCardDetail The [CapturedCardDetail] being processed.
+     * @param response The [PrepareSecureElementResponse] containing digitization and card details.
+     * @param captureCardDetailsResponse The [CaptureCardDetailsResponse] being processed.
      * @param tlvA6 TLV A6 value from the INSTALL script execution.
      * @param tag85 tag85 value from the INSTALL script execution.
      * @param tag86 tag86 value from the INSTALL script execution.
      * @param sdScript Combined sdScript hex from INSTALL script sequence 8, or null when not available.
      */
     private fun handleAddMCMSuccess(
-        response: PrepSeResponseBody,
-        capturedCardDetail: CapturedCardDetail,
+        response: PrepareSecureElementResponse,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
         tlvA6: String?,
         tag85: String?,
         tag86: String?,
@@ -3814,7 +4326,7 @@ class CardListFragment : BaseFragment() {
 
             val sdkResult = WalletRepository.checkEligibility(
                 context = activity,
-                paymentAppInstanceId = paymentAppInstanceId ?: "",
+                wearableAppInstanceId = wearableAppInstanceId ?: "",
                 digitizationReferenceNumber = response.digitizationReferenceNumber.toString(),
                 tlvA6 = tlvA6,
                 tag85 = tag85,
@@ -3824,7 +4336,7 @@ class CardListFragment : BaseFragment() {
             if (sdkResult.isSuccess) {
                 handleCheckEligibilitySuccess(
                     sdkResult.response,
-                    capturedCardDetail,
+                    captureCardDetailsResponse,
                     response.digitizationReferenceNumber.toString(),
                     sdScript,
                     pnoType
@@ -3844,13 +4356,13 @@ class CardListFragment : BaseFragment() {
      * Otherwise, show error dialog or log appropriate error.
      *
      * @param response Check eligibility response from the wallet SDK.
-     * @param capturedCardDetail Card details captured during add-card flow.
+     * @param captureCardDetailsResponse Card details captured during add-card flow.
      * @param digitizationReferenceNumberDelete Digitization reference used for cleanup on failure.
      * @param sdScript Combined sdScript hex from INSTALL script sequence 8, passed through to digitization.
      */
     private fun handleCheckEligibilitySuccess(
-        response: CheckEligibilityResponseBody?,
-        capturedCardDetail: CapturedCardDetail,
+        response: CheckEligibilityResponse?,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
         digitizationReferenceNumberDelete: String,
         sdScript: String? = null,
         pnoType: String? = null,
@@ -3863,7 +4375,7 @@ class CardListFragment : BaseFragment() {
                 digitizationReferenceNumber = response.digitizationReferenceNumber.toString()
                 proceedToPrepSeScripts(
                     response,
-                    capturedCardDetail,
+                    captureCardDetailsResponse,
                     digitizationReferenceNumberDelete,
                     sdScript,
                     pnoType ?: response.pnoType.toString()
@@ -3886,9 +4398,9 @@ class CardListFragment : BaseFragment() {
      * Handles an exception thrown during MCM script execution.
      *
      * @param throwable The exception encountered during script execution.
-     * @param response The [PrepSeResponseBody] associated with the operation.
+     * @param response The [PrepareSecureElementResponse] associated with the operation.
      */
-    private fun handleAddMCMException(throwable: Throwable, response: PrepSeResponseBody) {
+    private fun handleAddMCMException(throwable: Throwable, response: PrepareSecureElementResponse) {
         logger.debug("addMCM: Exception=${throwable.message}, BluetoothStateManager.isConnected=${BluetoothStateManager.isConnected}")
         handleAddMCMFailure(response, throwable)
     }
@@ -3958,12 +4470,11 @@ class CardListFragment : BaseFragment() {
     ) {
         alertDialog?.dismiss()
         activity.showLoading(true, getString(R.string.text_please_wait))
-
-        fetchSequenceNumberForProvisionAbort(
-            onRetrieved = { currentSequenceCounter ->
-                logger.debug("currentSequenceCounter : $currentSequenceCounter")
+        pendingDefaultCheckByToken[tokenRefNumber] = clearSavedDefaultIfDeleted(tokenRefNumber)
+        runWhenDeviceReadyForProvisionAbort(
+            onReady = {
                 handleUpdateCardStatusFLow(
-                    status, tokenRefNumber, pnoType, currentSequenceCounter, skipSeScriptsWhenDisconnected = false
+                    status, tokenRefNumber, pnoType, skipSeScriptsWhenDisconnected = false
                 )
             },
             onProceedWithoutBle = {
@@ -3983,9 +4494,8 @@ class CardListFragment : BaseFragment() {
         if (!::activity.isInitialized || activity.isFinishing) return
         activity.showLoading(true, getString(R.string.text_please_wait))
         lifecycleScope.launch {
-            val counter = SequenceCounterHelper.resolveSequenceCounter(activity)
             handleUpdateCardStatusFLow(
-                status, tokenRefNumber, pnoType, counter, skipSeScriptsWhenDisconnected = true
+                status, tokenRefNumber, pnoType, skipSeScriptsWhenDisconnected = true
             )
         }
     }
@@ -3999,6 +4509,7 @@ class CardListFragment : BaseFragment() {
         if (::activity.isInitialized && !activity.isFinishing) {
             activity.showLoading(false, "")
         }
+        finishRedigitizeRemovalIfNeeded()
     }
 
     /**
@@ -4007,14 +4518,12 @@ class CardListFragment : BaseFragment() {
      * @param status New card status (for example DELETED).
      * @param tokenRefNumber Digitization reference number of the card.
      * @param pnoType Payment network operator type.
-     * @param currentSequenceCounter Sequence counter from the wearable.
      * @param skipSeScriptsWhenDisconnected When true, skips SE delete scripts if BLE is unavailable.
      */
     private fun handleUpdateCardStatusFLow(
         status: String,
         tokenRefNumber: String,
         pnoType: String,
-        currentSequenceCounter: String,
         skipSeScriptsWhenDisconnected: Boolean = false
     ) {
 
@@ -4025,18 +4534,17 @@ class CardListFragment : BaseFragment() {
             val selectedCard = StorageRepository.getLocalCardListForStatusApi(
                 activity,
                 tokenRefNumber,
-                paymentAppInstanceId ?: ""
+                wearableAppInstanceId ?: ""
             )
             val deviceDetails = DeviceDetails(
-                connected = isNFC() || BluetoothStateManager.isConnected,
-                currentSequenceCounter = currentSequenceCounter
+                connected = isNFC() || BluetoothStateManager.isConnected
             )
 
             val sdkResult = WalletRepository.updateCardStatus(
                 context = activity,
-                cardStatus = status,
+                status = status,
                 cardList = selectedCard,
-                paymentAppInstanceId = paymentAppInstanceId ?: "",
+                wearableAppInstanceId = wearableAppInstanceId ?: "",
                 digitizationReferenceNumber = tokenRefNumber,
                 pnoType = pnoType,
                 deviceDetails = deviceDetails
@@ -4074,40 +4582,39 @@ class CardListFragment : BaseFragment() {
         tokenRefNumber: String,
         skipSeScriptsWhenDisconnected: Boolean = false
     ) {
-        if (response == null || response.statusMessage.isNullOrEmpty()) {
-            if (skipSeScriptsWhenDisconnected) {
-                finishCardListAddCardAbortCleanup()
-            } else if (!finishAbortedAddCardFlowIfNeeded()) {
-                activity.showLoading(false, "")
-            }
+        if (response == null || response.statusMessage != CommonResponse.SUCCESS.response) {
+            finishUpdateCardStatusWithoutScripts(skipSeScriptsWhenDisconnected)
             return
         }
 
-        when (response.statusMessage) {
-            CommonResponse.SUCCESS.response -> {
-                if (skipSeScriptsWhenDisconnected || shouldSkipSeDeleteScriptAndAcknowledgement()) {
-                    finishCardListAddCardAbortCleanup()
-                    return
-                }
-                if (!isNFC()) {
-                    executeDeleteScriptWithRetry(response.deleteScriptList, tokenRefNumber, 0)
-                } else {
-                    executeDeleteScriptWithRetryNFC(
-                        response.deleteScriptList,
-                        tokenRefNumber,
-                        scriptIndex = 0,
-                        attemptIndex = 0
-                    )
-                }
-            }
+        if (tokenRefNumber == redigitizeRemovalRef) forgetRemovedRedigitizeCard(tokenRefNumber)
+        if (skipSeScriptsWhenDisconnected || shouldSkipSeDeleteScriptAndAcknowledgement()) {
+            finishCardListAddCardAbortCleanup()
+            return
+        }
+        if (!isNFC()) {
+            executeDeleteScriptWithRetry(response.deleteScriptList, tokenRefNumber, 0)
+        } else {
+            executeDeleteScriptWithRetryNFC(
+                response.deleteScriptList,
+                tokenRefNumber,
+                scriptIndex = 0,
+                attemptIndex = 0
+            )
+        }
+    }
 
-            else -> {
-                if (skipSeScriptsWhenDisconnected) {
-                    finishCardListAddCardAbortCleanup()
-                } else if (!finishAbortedAddCardFlowIfNeeded()) {
-                    activity.showLoading(false, "")
-                }
-            }
+    /**
+     * Ends the UpdateCardStatus handling when there is nothing to run on the wearable: no usable response, or a status
+     * other than success.
+     *
+     * @param skipSeScriptsWhenDisconnected True when the wearable is not connected and the add-card cleanup is to run.
+     */
+    private fun finishUpdateCardStatusWithoutScripts(skipSeScriptsWhenDisconnected: Boolean) {
+        if (skipSeScriptsWhenDisconnected) {
+            finishCardListAddCardAbortCleanup()
+        } else if (!finishAbortedAddCardFlowIfNeeded()) {
+            activity.showLoading(false, "")
         }
     }
 
@@ -4247,7 +4754,7 @@ class CardListFragment : BaseFragment() {
         runInBackground: Boolean = false
     ) {
         val scriptHandler = createSequentialDeleteScriptHandler(suppressUi = runInBackground)
-        scriptHandler.deleteScript(jsonBytes).thenAccept { success ->
+        scriptHandler.deleteScriptOnTarget(resolveSeIdForPendingDelete(), jsonBytes).thenAccept { success ->
             logger.debug(
                 "delete card: Success=$success (script ${retryCount + 1}/${deleteScriptsList.size})"
             )
@@ -4291,6 +4798,9 @@ class CardListFragment : BaseFragment() {
                 logger.debug("Background pending delete script failed; add-card flow already continued")
                 return@runOnUiThread
             }
+            // The backend has the card as DELETED already; the wearable may have no applet left to delete, so no
+            // "unable to delete" message for a card removed after a failed redigitization.
+            if (finishRedigitizeRemovalIfNeeded()) return@runOnUiThread
             if (!isNFC() && (isAddCardFlowActive || isAddCardProvisioningFlow())) {
                 promptAddCardBleReconnectAfterScriptFailure(tokenRefNumber)
                 return@runOnUiThread
@@ -4374,7 +4884,7 @@ class CardListFragment : BaseFragment() {
         if (runInBackground) return
         if (::activity.isInitialized && !activity.isFinishing) {
             activity.runOnUiThread {
-                activity.showLoading(false, "")
+                if (!finishRedigitizeRemovalIfNeeded()) activity.showLoading(false, "")
             }
         }
     }
@@ -4472,6 +4982,7 @@ class CardListFragment : BaseFragment() {
             return
         }
         releasePendingDeleteExecutionGate()
+        if (finishRedigitizeRemovalIfNeeded()) return
         if (!isNFC() && (isAddCardFlowActive || isAddCardProvisioningFlow())) {
             promptAddCardBleReconnectAfterScriptFailure(tokenRefNumber)
             return
@@ -4570,7 +5081,7 @@ class CardListFragment : BaseFragment() {
      * Displays error dialog and stops loading indicator.
      */
     private fun handleEligibilityFailure(
-        response: CheckEligibilityResponseBody,
+        response: CheckEligibilityResponse,
         digitizationReferenceNumberDelete: String,
         pnoType: String
     ) {
@@ -4584,21 +5095,18 @@ class CardListFragment : BaseFragment() {
      * Calls se-preparations/scripts after eligibility and routes to script execution or asset fetch.
      */
     private fun proceedToPrepSeScripts(
-        eligibilityResponse: CheckEligibilityResponseBody,
-        capturedCardDetail: CapturedCardDetail,
+        eligibilityResponse: CheckEligibilityResponse,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
         digitizationReferenceNumberDelete: String,
         sdScript: String? = null,
         pnoType: String,
     ) {
         lifecycleScope.launch {
             if (activity.isFinishing) return@launch
-            WalletRepository.syncOemDetailsFromPreferences(activity)
-            val currentSequenceCounter = SequenceCounterHelper.resolveSequenceCounter(activity)
             val sdkResult = WalletRepository.fetchPrepSeScripts(
                 context = activity,
-                paymentAppInstanceId = paymentAppInstanceId ?: "",
-                digitizationReferenceNumber = eligibilityResponse.digitizationReferenceNumber.toString(),
-                currentSequenceCounter = currentSequenceCounter
+                wearableAppInstanceId = wearableAppInstanceId ?: "",
+                digitizationReferenceNumber = eligibilityResponse.digitizationReferenceNumber.toString()
             )
             if (sdkResult.isSuccess) {
                 val scriptsResponse = sdkResult.response
@@ -4606,7 +5114,7 @@ class CardListFragment : BaseFragment() {
                     handleFetchPrepSeScriptsResponse(
                         scriptsResponse,
                         eligibilityResponse,
-                        capturedCardDetail,
+                        captureCardDetailsResponse,
                         digitizationReferenceNumberDelete,
                         sdScript,
                         pnoType
@@ -4627,19 +5135,19 @@ class CardListFragment : BaseFragment() {
      * and [handlePrepareSecureElementResponse] (get-pending on install-script fetch, suspend wearable, etc.).
      */
     private fun handleFetchPrepSeScriptsResponse(
-        scriptsResponse: PrepSeResponseBody,
-        eligibilityResponse: CheckEligibilityResponseBody,
-        capturedCardDetail: CapturedCardDetail,
+        scriptsResponse: PrepareSecureElementResponse,
+        eligibilityResponse: CheckEligibilityResponse,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
         digitizationReferenceNumberDelete: String,
         sdScript: String? = null,
         pnoType: String,
     ) {
         if (scriptsResponse.statusCode.equals(ONBOARDING_FETCH_INSTALL_SCRIPT_0002)) {
-            getPending = true
-            getPendingTaskFromPrepSeFailure = true
+            fetchPending = true
+            fetchPendingTasksFromPrepSeFailure = true
             prepSeFailureStatusMessage = scriptsResponse.statusMessage.toString()
             isNotificationPending = false
-            getPendingTask(activity, seId ?: "", "")
+            fetchPendingTasks(activity, seId ?: "", "")
             return
         }
 
@@ -4670,7 +5178,7 @@ class CardListFragment : BaseFragment() {
                 handlePrepSeScriptsSuccess(
                     scriptsResponse,
                     eligibilityResponse,
-                    capturedCardDetail,
+                    captureCardDetailsResponse,
                     digitizationReferenceNumberDelete,
                     sdScript,
                     pnoType
@@ -4708,9 +5216,9 @@ class CardListFragment : BaseFragment() {
      * Visa executes the returned script; Mastercard skips script execution.
      */
     private fun handlePrepSeScriptsSuccess(
-        scriptsResponse: PrepSeResponseBody,
-        eligibilityResponse: CheckEligibilityResponseBody,
-        capturedCardDetail: CapturedCardDetail,
+        scriptsResponse: PrepareSecureElementResponse,
+        eligibilityResponse: CheckEligibilityResponse,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
         digitizationReferenceNumberDelete: String,
         existingSdScript: String? = null,
         pnoType: String,
@@ -4731,7 +5239,7 @@ class CardListFragment : BaseFragment() {
                     createScriptHandler(),
                     jsonString,
                     eligibilityResponse,
-                    capturedCardDetail,
+                    captureCardDetailsResponse,
                     digitizationReferenceNumberDelete,
                     pnoType
                 )
@@ -4739,14 +5247,14 @@ class CardListFragment : BaseFragment() {
                 executePostEligibilityNfcScript(
                     jsonString,
                     eligibilityResponse,
-                    capturedCardDetail,
+                    captureCardDetailsResponse,
                     digitizationReferenceNumberDelete,
                     pnoType
                 )
             }
             return
         }
-        fetchAssetForTermsAndConditions(eligibilityResponse, capturedCardDetail, existingSdScript)
+        fetchAssetForTermsAndConditions(eligibilityResponse, captureCardDetailsResponse, existingSdScript)
     }
 
     /**
@@ -4759,28 +5267,32 @@ class CardListFragment : BaseFragment() {
      * @param scriptHandler [ScriptHandler] used to execute the script.
      * @param jsonString Decoded install-script JSON bytes.
      * @param eligibilityResponse Successful check-eligibility response driving the next step.
-     * @param capturedCardDetail The [CapturedCardDetail] being provisioned.
+     * @param captureCardDetailsResponse The [CaptureCardDetailsResponse] being provisioned.
      * @param digitizationReferenceNumberDelete Digitization reference used for cleanup on failure.
      * @param pnoType Payment network operator type (MDES or VTS).
      */
     private fun executePostEligibilityScript(
         scriptHandler: ScriptHandler,
         jsonString: ByteArray?,
-        eligibilityResponse: CheckEligibilityResponseBody,
-        capturedCardDetail: CapturedCardDetail,
+        eligibilityResponse: CheckEligibilityResponse,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
         digitizationReferenceNumberDelete: String,
         pnoType: String,
     ) {
         viewLifecycleOwner.lifecycleScope.launch {
             SecureElementScriptCoordinator.awaitIdle()
+            PayHostFssSync.awaitHostBleTransportIdle()
             if (!isAdded || activity.isFinishing) return@launch
+            if (!isNFC()) {
+                isBleFlowInProgress = true
+            }
             activity.showLoading(true, getString(R.string.text_please_wait))
             scriptHandler.executeScript(jsonString).thenAccept { executionResult ->
                 activity.runOnUiThread {
                     onPostEligibilityScriptExecutionComplete(
                         executionResult,
                         eligibilityResponse,
-                        capturedCardDetail,
+                        captureCardDetailsResponse,
                         digitizationReferenceNumberDelete,
                         pnoType
                     )
@@ -4792,7 +5304,7 @@ class CardListFragment : BaseFragment() {
                     handlePostEligibilityScriptException(
                         throwable,
                         eligibilityResponse,
-                        capturedCardDetail,
+                        captureCardDetailsResponse,
                         jsonString,
                         digitizationReferenceNumberDelete,
                         pnoType
@@ -4811,23 +5323,25 @@ class CardListFragment : BaseFragment() {
      *
      * @param jsonString Decoded install-script JSON bytes to send to the secure element.
      * @param eligibilityResponse Successful check-eligibility response driving the next step.
-     * @param capturedCardDetail The [CapturedCardDetail] being provisioned.
+     * @param captureCardDetailsResponse The [CaptureCardDetailsResponse] being provisioned.
      * @param digitizationReferenceNumberDelete Digitization reference used for cleanup on failure.
      * @param pnoType Payment network operator type (MDES or VTS).
      */
     private fun executePostEligibilityNfcScript(
         jsonString: ByteArray?,
-        eligibilityResponse: CheckEligibilityResponseBody,
-        capturedCardDetail: CapturedCardDetail,
+        eligibilityResponse: CheckEligibilityResponse,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
         digitizationReferenceNumberDelete: String,
         pnoType: String,
     ) {
         val nfcApduResponses = mutableListOf<String>()
         showNfcSheet(parentFragmentManager, onCancelClick = {
-            findNavController().navigate(R.id.cardListFragment)
+            if (isAddCardFlowActive) {
+                resetAddCardFlowState()
+            }
         })
         NfcScriptExecutionTracker.onNfcScriptStarted()
-        SecoraWearableSDK.getInstance().getInterface().executeNfcOperation(
+        WearableSession.executeNfcOperation(
             activity,
             SCRIPT,
             jsonString,
@@ -4866,7 +5380,7 @@ class CardListFragment : BaseFragment() {
                     NfcScriptExecutionTracker.onNfcScriptFinished()
                     hideNfcSheet()
                     clearInstallScriptPreference()
-                    fetchAssetForTermsAndConditions(eligibilityResponse, capturedCardDetail, sdScript = null)
+                    fetchAssetForTermsAndConditions(eligibilityResponse, captureCardDetailsResponse, sdScript = null)
                 }
 
                 override fun onError(error: String?) {
@@ -4891,14 +5405,14 @@ class CardListFragment : BaseFragment() {
      *
      * @param executionResult Result from [ScriptHandler.executeScript].
      * @param eligibilityResponse Successful check-eligibility response driving the next step.
-     * @param capturedCardDetail The [CapturedCardDetail] being provisioned.
+     * @param captureCardDetailsResponse The [CaptureCardDetailsResponse] being provisioned.
      * @param digitizationReferenceNumberDelete Digitization reference used for cleanup on failure.
      * @param pnoType Payment network operator type (MDES or VTS).
      */
     private fun onPostEligibilityScriptExecutionComplete(
         executionResult: ScriptExecutionResult,
-        eligibilityResponse: CheckEligibilityResponseBody,
-        capturedCardDetail: CapturedCardDetail,
+        eligibilityResponse: CheckEligibilityResponse,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
         digitizationReferenceNumberDelete: String,
         pnoType: String,
     ) {
@@ -4908,7 +5422,7 @@ class CardListFragment : BaseFragment() {
         if (executionResult.success) {
             fetchAssetForTermsAndConditions(
                 eligibilityResponse,
-                capturedCardDetail,
+                captureCardDetailsResponse,
                 executionResult.sdScript
             )
         } else {
@@ -4929,15 +5443,15 @@ class CardListFragment : BaseFragment() {
      *
      * @param throwable The exception encountered during script execution.
      * @param eligibilityResponse Successful check-eligibility response driving the next step.
-     * @param capturedCardDetail The [CapturedCardDetail] being provisioned.
+     * @param captureCardDetailsResponse The [CaptureCardDetailsResponse] being provisioned.
      * @param jsonString Install-script bytes used for BLE retry after reconnect.
      * @param digitizationReferenceNumberDelete Digitization reference used for cleanup on failure.
      * @param pnoType Payment network operator type (MDES or VTS).
      */
     private fun handlePostEligibilityScriptException(
         throwable: Throwable,
-        eligibilityResponse: CheckEligibilityResponseBody,
-        capturedCardDetail: CapturedCardDetail,
+        eligibilityResponse: CheckEligibilityResponse,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
         jsonString: ByteArray?,
         digitizationReferenceNumberDelete: String,
         pnoType: String,
@@ -4952,7 +5466,7 @@ class CardListFragment : BaseFragment() {
             handlePostEligibilityScriptFailureBle(
                 throwable,
                 eligibilityResponse,
-                capturedCardDetail,
+                captureCardDetailsResponse,
                 jsonString,
                 digitizationReferenceNumberDelete,
                 pnoType
@@ -4972,6 +5486,7 @@ class CardListFragment : BaseFragment() {
         digitizationReferenceNumberDelete: String,
         pnoType: String,
     ) {
+        notifyWatchAddCardFailedIfBle()
         if (isAddCardFlowActive) {
             resetAddCardFlowState()
         }
@@ -4987,15 +5502,15 @@ class CardListFragment : BaseFragment() {
      *
      * @param throwable The execution error from script execution.
      * @param eligibilityResponse Successful check-eligibility response driving the next step.
-     * @param capturedCardDetail The [CapturedCardDetail] being provisioned.
+     * @param captureCardDetailsResponse The [CaptureCardDetailsResponse] being provisioned.
      * @param jsonString Install-script bytes used for BLE retry after reconnect.
      * @param digitizationReferenceNumberDelete Digitization reference used for cleanup on failure.
      * @param pnoType Payment network operator type (MDES or VTS).
      */
     private fun handlePostEligibilityScriptFailureBle(
         throwable: Throwable,
-        eligibilityResponse: CheckEligibilityResponseBody,
-        capturedCardDetail: CapturedCardDetail,
+        eligibilityResponse: CheckEligibilityResponse,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
         jsonString: ByteArray?,
         digitizationReferenceNumberDelete: String,
         pnoType: String,
@@ -5018,7 +5533,7 @@ class CardListFragment : BaseFragment() {
             onConnected = {
                 retryPostEligibilityScriptAfterBleReconnect(
                     eligibilityResponse,
-                    capturedCardDetail,
+                    captureCardDetailsResponse,
                     jsonString,
                     digitizationReferenceNumberDelete,
                     pnoType
@@ -5038,14 +5553,14 @@ class CardListFragment : BaseFragment() {
      * [executePostEligibilityScript] with a fresh [ScriptHandler].
      *
      * @param eligibilityResponse Successful check-eligibility response driving the next step.
-     * @param capturedCardDetail The [CapturedCardDetail] being provisioned.
+     * @param captureCardDetailsResponse The [CaptureCardDetailsResponse] being provisioned.
      * @param jsonString Install-script bytes to resend to the secure element.
      * @param digitizationReferenceNumberDelete Digitization reference used for cleanup on abort.
      * @param pnoType Payment network operator type (MDES or VTS).
      */
     private fun retryPostEligibilityScriptAfterBleReconnect(
-        eligibilityResponse: CheckEligibilityResponseBody,
-        capturedCardDetail: CapturedCardDetail,
+        eligibilityResponse: CheckEligibilityResponse,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
         jsonString: ByteArray?,
         digitizationReferenceNumberDelete: String,
         pnoType: String,
@@ -5060,7 +5575,7 @@ class CardListFragment : BaseFragment() {
             createScriptHandler(),
             jsonString,
             eligibilityResponse,
-            capturedCardDetail,
+            captureCardDetailsResponse,
             digitizationReferenceNumberDelete,
             pnoType
         )
@@ -5097,6 +5612,7 @@ class CardListFragment : BaseFragment() {
         digitizationReferenceNumberDelete: String,
         pnoType: String,
     ) {
+        notifyWatchAddCardFailedIfBle()
         suppressFcmCardRefresh = false
         activity.showLoading(false, "")
         deleteDialog(message, digitizationReferenceNumberDelete, pnoType)
@@ -5114,21 +5630,21 @@ class CardListFragment : BaseFragment() {
      * Fetches Terms & Conditions assets required before proceeding.
      *
      * @param response Check eligibility response containing the terms asset ID.
-     * @param capturedCardDetail Card details captured during add-card flow.
+     * @param captureCardDetailsResponse Card details captured during add-card flow.
      * @param sdScript Combined sdScript hex from INSTALL script sequence 8, passed through to digitization.
      */
     private fun fetchAssetForTermsAndConditions(
-        response: CheckEligibilityResponseBody,
-        capturedCardDetail: CapturedCardDetail,
+        response: CheckEligibilityResponse,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
         sdScript: String? = null,
     ) {
         lifecycleScope.launch {
             if (activity.isFinishing) return@launch
             val sdkResult = WalletRepository.fetchAsset(
                 context = activity,
-                paymentAppInstanceId = paymentAppInstanceId ?: "",
                 assetId = response.termsAndConditionsAssetId.toString(),
-                digitizationReferenceNumber = response.digitizationReferenceNumber.toString()
+                digitizationReferenceNumber = response.digitizationReferenceNumber.toString(),
+                wearableAppInstanceId = wearableAppInstanceId ?: ""
             )
             if (sdkResult.isSuccess) {
                 val body = sdkResult.response
@@ -5136,7 +5652,7 @@ class CardListFragment : BaseFragment() {
                     logger.debug("fetchAsset: Success, status=${response.statusMessage}, BluetoothStateManager.isConnected=${BluetoothStateManager.isConnected}")
                     if (::activity.isInitialized && !activity.isFinishing) {
                         activity.runOnUiThread {
-                            processFetchAssetResponse(body, capturedCardDetail, sdScript)
+                            processFetchAssetResponse(body, captureCardDetailsResponse, sdScript)
                         }
                     }
                 } else {
@@ -5156,18 +5672,18 @@ class CardListFragment : BaseFragment() {
      * Processes asset response and navigates to Terms screen if available.
      *
      * @param response Fetch asset response containing terms media content.
-     * @param capturedCardDetail Card details captured during add-card flow.
+     * @param captureCardDetailsResponse Card details captured during add-card flow.
      * @param sdScript Combined sdScript hex from INSTALL script sequence 8, passed through to digitization.
      */
     private fun processFetchAssetResponse(
-        response: FetchAssetResponseBody,
-        capturedCardDetail: CapturedCardDetail,
+        response: FetchAssetResponse,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
         sdScript: String? = null,
     ) {
         suppressFcmCardRefresh = false
         try {
             if (response.mediaContents.isNotEmpty()) {
-                navigateToTermsFragment(response, capturedCardDetail, sdScript)
+                navigateToTermsFragment(response, captureCardDetailsResponse, sdScript)
             } else {
                 activity.showLoading(false, "")
                 statusDialog(activity, response.statusMessage)
@@ -5181,22 +5697,22 @@ class CardListFragment : BaseFragment() {
      * Navigates user to Terms and Conditions screen with decoded data.
      *
      * @param response Fetch asset response containing terms media content.
-     * @param capturedCardDetail Card details captured during add-card flow.
+     * @param captureCardDetailsResponse Card details captured during add-card flow.
      * @param sdScript Combined sdScript hex from INSTALL script sequence 8, forwarded in navigation arguments.
      */
     private fun navigateToTermsFragment(
-        response: FetchAssetResponseBody,
-        capturedCardDetail: CapturedCardDetail,
+        response: FetchAssetResponse,
+        captureCardDetailsResponse: CaptureCardDetailsResponse,
         sdScript: String? = null,
     ) {
         resetAddCardFlowState()
         val data: ByteArray = Base64.decode(response.mediaContents[0].data, Base64.DEFAULT)
         val termsAndCondition = String(data, StandardCharsets.UTF_8)
         StorageRepository.saveString(PreferenceKey.TERMS_DATA, termsAndCondition)
-
+        StorageRepository.saveString(PreferenceKey.DIGITIZATION_REFERENCE_NUMBER, digitizationReferenceNumber)
         val bundle = Bundle().apply {
-            putSerializable(BundleKey.CAPTURED_CARD_DETAIL, capturedCardDetail)
-            putString(BundleKey.PAYMENT_APP_INSTANCE_ID, paymentAppInstanceId)
+            putSerializable(BundleKey.CAPTURED_CARD_DETAIL, captureCardDetailsResponse)
+            putString(BundleKey.PAYMENT_APP_INSTANCE_ID, wearableAppInstanceId)
             putString(BundleKey.DIGITIZATION_REFERENCE_NUMBER, digitizationReferenceNumber)
             sdScript?.let { putString(BundleKey.SD_SCRIPT, it) }
         }
@@ -5230,7 +5746,7 @@ class CardListFragment : BaseFragment() {
     }
 
     private data class NfcPendingDeleteFlowContext(
-        val pendingResponse: GetPendingResponse,
+        val pendingResponse: FetchPendingTasksResponse,
         val pendingActivity: MainActivity,
         val paymentId: String,
         val pnoType: String,
@@ -5461,7 +5977,7 @@ class CardListFragment : BaseFragment() {
             }
 
             override fun onApduProgress(request: String?, response: String?) {
-                logger.debug("APDU REQUEST=$request \n RESPONSE=$response")
+                logger.debug("APDU exchanged (reqLen=${request?.length ?: 0}, respLen=${response?.length ?: 0})")
             }
 
             override fun onSuccess(
@@ -5551,7 +6067,7 @@ class CardListFragment : BaseFragment() {
         }
         showNfcSheet(parentFragmentManager)
         NfcScriptExecutionTracker.onNfcScriptStarted()
-        SecoraWearableSDK.getInstance().getInterface().executeNfcOperation(
+        WearableSession.executeNfcOperation(
             activity,
             DELETE_SCRIPT,
             jsonBytes,
@@ -5565,34 +6081,20 @@ class CardListFragment : BaseFragment() {
                 pendingContext,
                 seIdResolved,
                 totalScripts
-            )
+            ),
+            deleteTargetSeId = seIdResolved
         )
     }
 
     private lateinit var selectedCardForDelete: CardDetails
     private var currentPosition: Int = 0
 
-    private fun resetWearableWallet() {
-        ensureBleConnectedThenRun(
-            onConnected = {
-
-                val dialogBinding = DialogCommonMessageBinding.inflate(layoutInflater)
-                val dialog = Dialog(requireContext())
-                dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-                dialog.setContentView(dialogBinding.root)
-                dialog.setCancelable(false)
-
-                dialogBinding.txtTitle.text = getString(R.string.dialog_title)
-                dialogBinding.txtMessage.text = getString(R.string.wearable_clear_device_confirm)
-                dialogBinding.txtOK.setOnClickListener {
-                    dialog.dismiss()
-                    resetFlowFetchCards(requireContext())
-                }
-                dialogBinding.txtCancel.setOnClickListener { dialog.dismiss() }
-                dialog.showSecure()
-            }
-        )
-    }
+    /**
+     * Starts clearing the wearable. It loads the cards stored locally for the wearable and starts deleting them one
+     * by one, or clears the device directly when there are no cards.
+     *
+     * @param safeContext Context used to read the local card database.
+     */
     private fun resetFlowFetchCards(safeContext: Context) {
 
         ensureBleConnectedThenRun(
@@ -5600,7 +6102,7 @@ class CardListFragment : BaseFragment() {
                 activity.showLoading(true, getString(R.string.wearable_passcode_in_progress))
                 lifecycleScope.launch {
 
-                    val pid = paymentAppInstanceId?.takeIf { it.isNotBlank() }
+                    val pid = wearableAppInstanceId?.takeIf { it.isNotBlank() }
                     if (pid != null) {
                         cardListDetail = StorageRepository.getUiCardListFromLocalDb(safeContext, pid)
                         if(cardListDetail.isNotEmpty()) {
@@ -5621,36 +6123,62 @@ class CardListFragment : BaseFragment() {
     }
 
     /**
-     * Runs UC-09.
+     * Runs UC-09 once the cards are deleted (see [resetFlowFetchCards]): clears the cardholder verification method on
+     * the wearable and the CDCVM challenge stored by the backend.
      *
-     * No card-deletion handler is passed yet, so this clears the cardholder verification method
-     * only. Wiring card deletion in is a separate step that needs the wallet backend calls.
+     * When the backend could not be cleared, shows a toast and keeps the local state so the user can clear again.
+     * Otherwise, like `WearableSettingFragment`, it clears the cached cards (keeping nicknames), sets
+     * [shouldForceApiRefresh] and reloads the list from the server; on success the reload runs after the success
+     * dialog is acknowledged.
      */
     private fun clearWearableDevice() {
         ensureBleConnectedThenRun(
             onConnected = {
                 activity.showLoading(true, getString(R.string.wearable_passcode_in_progress))
                 lifecycleScope.launch {
-                    val outcome = CdcvmApi.resetCvm(requireContext())
+                    // Also clears the CDCVM challenge the backend stored, before any local state is cleared.
+                    val outcome = CdcvmApi.resetWearable(requireContext(), clearBackend = true)
                     activity.showLoading(false, "")
+                    isCardDeletionInProgress = false
                     logger.debug("Wearable settings: clear device - ${outcome.describe()}")
-//                    if (outcome.isSuccess) {
-//                        showToast(getString(R.string.wearable_clear_device_success))
-//                    } else {
-//                        showToast(outcome.describe())
-//                    }
+                    if (!isAdded) return@launch
+                    if (CdcvmApi.isBackendClearFailure(outcome)) {
+                        // The server was not updated: keep the local state so the user can clear again.
+                        showToast(getString(R.string.wearable_clear_device_backend_failed))
+                        statusMonitor.requestPoll()
+                        return@launch
+                    }
+                    // Same cleanup as WearableSettingFragment.clearDevice: drop the cached cards (keeping nicknames)
+                    // and reload the list from the server.
+                    StorageRepository.clearAllLocalCardData(requireContext(), clearUserNicknames = false)
+                    shouldForceApiRefresh = true
+                    cardListDetail = emptyList()
+                    isCardListKnownEmpty = false
+                    binding.recyclerView.adapter = null
+                    applyPasscodeSetupGate()
                     statusMonitor.requestPoll()
+                    if (outcome.isSuccess) {
+                        showWearableResetSuccessDialog { refreshCardListFromServer() }
+                    } else {
+                        refreshCardListFromServer()
+                    }
                 }
+            },
+            onCancelled = {
+                isCardDeletionInProgress = false
             }
         )
     }
 
 
+    /**
+     * Starts the delete-card status update for the card that is currently selected for deletion, once the device is
+     * ready.
+     */
     private fun resetWalletDeleteCardFlow() {
-        fetchSequenceNumberFromDevice(
-            onRetrieved = { currentSequenceCounter ->
-                logger.debug("currentSequenceCounter : $currentSequenceCounter")
-                handleUpdateCardStatusFLow(activity, false, currentSequenceCounter)
+        runWhenDeviceReady(
+            onReady = {
+                handleUpdateCardStatusFLow(activity, false)
             },
             onFailed = {
 
@@ -5659,30 +6187,35 @@ class CardListFragment : BaseFragment() {
 
 
 
+    /**
+     * Sends the DELETED status for the currently selected card to the wallet backend and passes the result to the
+     * success or failure handler. Does nothing if the activity is finishing.
+     *
+     * @param activity Host activity used for the SDK call.
+     * @param showErrorDialog true to show an error dialog if deleting the card fails.
+     */
     private fun handleUpdateCardStatusFLow(
         activity: MainActivity,
-        showErrorDialog: Boolean = true,
-        currentSequenceCounter: String
+        showErrorDialog: Boolean = true
     ) {
         CoroutineScope(Dispatchers.IO).launch {
             if (activity.isFinishing) return@launch
             val selectedCard = StorageRepository.getLocalCardListForStatusApi(
                 activity,
                 selectedCardForDelete.digitizationReferenceNumber.toString(),
-                paymentAppInstanceId.toString()
+                wearableAppInstanceId.toString()
             )
 
             isCardDeletionInProgress = true
 
             val deviceDetails = DeviceDetails(
-                connected = isNFC() || BluetoothStateManager.isConnected,
-                currentSequenceCounter = currentSequenceCounter
+                connected = isNFC() || BluetoothStateManager.isConnected
             )
             val sdkResult = WalletRepository.updateCardStatus(
                 context = activity,
-                cardStatus = DELETED_STATUS,
+                status = DELETED_STATUS,
                 cardList = selectedCard,
-                paymentAppInstanceId = paymentAppInstanceId.toString(),
+                wearableAppInstanceId = wearableAppInstanceId.toString(),
                 digitizationReferenceNumber = selectedCardForDelete.digitizationReferenceNumber.toString(),
                 pnoType = selectedCardForDelete.pnoType.toString(),
                 deviceDetails = deviceDetails
@@ -5698,6 +6231,15 @@ class CardListFragment : BaseFragment() {
         }
     }
 
+    /**
+     * Handles a successful card-status update. An empty status message just ends the deletion and hides the loader,
+     * otherwise the response is passed to [handleDeleteCardResponse] on the UI thread.
+     *
+     * @param activity Host activity used for the loader.
+     * @param sdkResult The result of the update-card-status call.
+     * @param tokenRefNumber Digitization reference number of the card.
+     * @param showErrorDialog true to show an error dialog if deleting the card fails.
+     */
     private fun dispatchUpdateCardStatusSuccess(
         activity: MainActivity,
         sdkResult: WalletSdkResult<UpdateCardStatusResponse>,
@@ -5728,6 +6270,13 @@ class CardListFragment : BaseFragment() {
         }
     }
 
+    /**
+     * Handles a failed card-status update by hiding the loader, ending the deletion and showing the error through
+     * the session or error handler.
+     *
+     * @param activity Host activity used for the loader and dialog.
+     * @param sdkResult The failed result of the update-card-status call.
+     */
     private fun dispatchUpdateCardStatusFailure(
         activity: MainActivity,
         sdkResult: WalletSdkResult<UpdateCardStatusResponse>
@@ -5743,6 +6292,17 @@ class CardListFragment : BaseFragment() {
         }
     }
 
+    /**
+     * Acts on the backend status after a card was set to deleted. On success it moves to the next card, or clears
+     * the wearable device after the last one. A no-pending-task status removes the local copy of the card, and other
+     * unrecognised statuses show an error dialog when requested.
+     *
+     * @param statusMessage Status message returned by the backend.
+     * @param tokenRefNumber Digitization reference number of the card.
+     * @param deleteScriptsList Delete scripts returned by the backend, or null.
+     * @param activity Host activity used for the loader and dialog.
+     * @param showErrorDialog true to show an error dialog on failure.
+     */
     private fun handleDeleteCardResponse(
         statusMessage: String?,
         tokenRefNumber: String,

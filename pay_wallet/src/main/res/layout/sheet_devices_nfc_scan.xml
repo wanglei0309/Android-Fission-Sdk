@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  SPDX-FileCopyrightText: 2026 Infineon Technologies AG
+
+  SPDX-License-Identifier: MIT
+
+  Description: sheet_devices_nfc_scan.xml defines the NFC scan bottom sheet: a title, the NFC image, a hint to hold the wearable and a cancel button.
+-->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"

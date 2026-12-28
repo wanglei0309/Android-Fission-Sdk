@@ -1,0 +1,14 @@
+<resources>
+    <string name="wearable_passcode_setup_cta">设置支付 PIN 码</string>
+    <string name="card_list_cta_set_passcode">设置支付 PIN 码</string>
+    <string name="card_list_setup_passcode_message">请先为手表设置支付 PIN 码。</string>
+    <string name="wearable_passcode_in_progress">请稍候…</string>
+    <string name="wearable_passcode_not_connected">请连接手表后重试。</string>
+    <string name="wearable_forgot_passcode_link">忘记支付 PIN 码？</string>
+    <string name="wearable_forgot_passcode_reset">重置 PIN 码</string>
+    <string name="wearable_forgot_passcode_confirm">将清除当前手表的支付 PIN 码。此操作不会删除支付卡，重新设置 PIN 码后才能继续支付。确认重置吗？</string>
+    <string name="wearable_forgot_passcode_success">支付 PIN 码已清除，请重新设置。</string>
+    <string name="wearable_forgot_passcode_failed">重置失败，请检查手表连接和支付状态后重试。</string>
+    <string name="wearable_forgot_backend_failed">手表 PIN 码已清除，但服务器同步失败。请检查网络后重试。</string>
+    <string name="cancel">取消</string>
+</resources>

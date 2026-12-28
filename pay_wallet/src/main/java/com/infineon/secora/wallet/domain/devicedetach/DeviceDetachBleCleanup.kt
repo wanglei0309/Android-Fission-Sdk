@@ -8,6 +8,8 @@
  **/
 package com.infineon.secora.wallet.domain.devicedetach
 
+import com.infineon.secora.wallet.domain.wearable.ble.bluetoothDevice
+
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
@@ -17,9 +19,9 @@ import androidx.core.content.ContextCompat
 import com.infineon.secora.wallet.data.local.StorageRepository
 import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import com.infineon.secora.wallet.domain.wearable.ble.BluetoothStateManager
+import com.infineon.secora.wallet.domain.wearable.ble.WearableSession
 import com.infineon.secora.wallet.logger.ApplicationLogger
 import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
-import com.infineon.secora.wearable.SecoraWearableSDK
 
 object DeviceDetachBleCleanup {
 
@@ -48,9 +50,9 @@ object DeviceDetachBleCleanup {
 
         if (bleAddress.isNotEmpty()) {
             BluetoothStateManager.removeConnectedDevice(bleAddress)
-            disconnectAndUnbond(context, bleAddress)
+
         } else {
-            BluetoothStateManager.disconnectActiveProtocol()
+            BluetoothStateManager.disconnectActiveProtocol(force = true)
         }
 
         removePairedDevice(trimmedSeId)
@@ -105,7 +107,7 @@ object DeviceDetachBleCleanup {
         }
 
         try {
-            SecoraWearableSDK.getInstance().getInterface().disconnectBLEDevice(active)
+            WearableSession.disconnectBle(active)
             logger.debug("Device detach cleanup: disconnected active BLE protocol")
         } catch (e: Exception) {
             logger.debug("Device detach cleanup: error disconnecting protocol: ${e.message}")
@@ -118,26 +120,7 @@ object DeviceDetachBleCleanup {
      * Validates permission and device address before attempting bond removal.
      * Handles cleanup safely if the device is available for unpairing.
      */
-    private fun disconnectAndUnbond(context: Context, deviceAddress: String) {
-        if (!hasBluetoothConnectPermission(context)) {
-            logger.debug("Device detach cleanup: BLUETOOTH_CONNECT not granted, skipping bond removal")
-            return
-        }
-        if (!BluetoothAdapter.checkBluetoothAddress(deviceAddress)) {
-            logger.debug("Device detach cleanup: invalid address $deviceAddress")
-            return
-        }
-        try {
-            val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
-            val device = adapter?.getRemoteDevice(deviceAddress) ?: return
-            SecoraWearableSDK.getInstance().getInterface().removeBond(device)
-            logger.debug("Device detach cleanup: bond removed for $deviceAddress")
-        } catch (e: SecurityException) {
-            logger.debug("Device detach cleanup: SecurityException removing bond: ${e.message}")
-        } catch (e: IllegalArgumentException) {
-            logger.debug("Device detach cleanup: invalid address removing bond: ${e.message}")
-        }
-    }
+
 
     /**
      * Removes the given secure element ID from the paired device list.
@@ -148,6 +131,9 @@ object DeviceDetachBleCleanup {
         set.remove(seId)
         StorageRepository.saveString(PreferenceKey.PAIRED_SE_IDS, set.joinToString(","))
         StorageRepository.clearString(PreferenceKey.bleAddressKey(seId))
+        // Drop the cached backend codeChallenge too — a stale value from before this
+        // pairing was removed must never be re-seeded into a future re-pairing's Verify.
+        StorageRepository.clearString(PreferenceKey.codeChallengeKey(seId))
         logger.debug("Device detach cleanup: PAIRED_DEVICE_REMOVED seId=$seId")
     }
 

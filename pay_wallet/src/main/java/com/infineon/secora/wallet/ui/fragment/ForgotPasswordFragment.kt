@@ -62,6 +62,10 @@ class ForgotPasswordFragment : BaseFragment() {
         activity.binding.toolbar.profileIcon.visibility = View.GONE
     }
 
+    /**
+     * Sets up the click listener of the send-code button. It validates the entered email and then starts the
+     * password reset flow.
+     */
     private fun initListeners() {
 
         binding.btnSendOtp.setOnClickListener {

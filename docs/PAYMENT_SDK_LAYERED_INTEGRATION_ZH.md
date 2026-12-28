@@ -51,7 +51,8 @@
 
 | 形态 | 适用客户 | 依赖 |
 | --- | --- | --- |
-| **A. 单体包（推荐 Titan）** | 已用 `bundle_core` 的客户，一次替换 aar | `fission/fissionsdk_v2-release-v2.4.7-monolithic.aar`（内嵌 `iwearable` + `secora_wearable` + 原 Fission 模块） |
+| **本演示项目** | 与源码 Demo 的支付栈一致 | `fission/fissionsdk_v2-release-v2.4.7-host.aar` 和 `layered/` 中的厂商 Wearable、BLE、Wallet AAR。宿主包已含 iWearable。保留 app 的 SECORA 构建配置及芯片资源。 |
+| **A. 单体包（旧版）** | 已用 `bundle_core` 的客户，一次替换 aar | `fission/fissionsdk_v2-release-v2.4.7-monolithic.aar`（内嵌 `iwearable` + `secora_wearable` + 原 Fission 模块） |
 | **B. 分层组合** | 需与英飞凌组件版本独立升级 | `layered/*` + `fission/fissionsdk_v2-release-v2.4.7.aar` |
 
 ---
