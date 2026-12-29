@@ -5,8 +5,7 @@ import com.infineon.secora.iwearable.IWearable
 
 /**
  * Resolves the peripheral for an [IWearable] (IFX BLE adapter, Fission ODM shared link, etc.).
- * Uses reflection so the Fission host path does not need to load [com.infineon.secora.ble.SecoraBleAdapter]
- * at link-resolve time (that AAR is still required for standalone Infineon BLE connect).
+ * Uses reflection so the Fission host [IWearable] implementation does not require Infineon BLE SDK types.
  */
 fun IWearable.resolveBluetoothDevice(): BluetoothDevice? {
     return try {

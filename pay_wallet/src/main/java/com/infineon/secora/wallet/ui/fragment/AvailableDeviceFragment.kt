@@ -123,7 +123,6 @@ import com.infineon.secora.wallet.utils.constants.Constants.DEFAULT_DEVICE_NAME
 import com.infineon.secora.wallet.utils.constants.Constants.DEVICE_SUSPEND_UPDATE
 import com.infineon.secora.wallet.utils.constants.Constants.DELETE_SCRIPT_CLEAR_DEFAULT
 import com.infineon.secora.wallet.utils.constants.Constants.UNKNOWN_DEVICE
-import com.infineon.secora.ble.SecoraBleSDK
 import com.infineon.secora.wearable.apdu.ApduResponsesItem
 import com.infineon.secora.iwearable.IWearable
 import com.infineon.secora.wearable.nfc.ScriptExecutionCallback

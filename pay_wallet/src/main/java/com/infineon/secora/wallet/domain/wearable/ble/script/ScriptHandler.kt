@@ -43,7 +43,6 @@ import com.infineon.secora.wallet.utils.helper.PropertiesManager.isConfiguredWal
 import com.infineon.secora.wallet.utils.helper.DeleteTargetSeId
 import com.infineon.secora.wallet.utils.helper.SecureElementScriptCoordinator
 import com.infineon.secora.iwearable.IWearable
-import com.infineon.secora.ble.WearableErrorResponseException
 import com.infineon.secora.wearable.scriptloader.JsonScriptLoader.ApduExecutionResult
 import com.infineon.secora.wearable.util.CPLCData
 import kotlinx.coroutines.CoroutineScope
@@ -118,7 +117,7 @@ class ScriptHandler(
 
         /**
          * True when [throwable] (or a cause in its chain) is the wearable answering an APDU with an error
-         * response ([WearableErrorResponseException]). The Bluetooth link is healthy in that case: the
+         * response (legacy Infineon BLE APDU error type). The Bluetooth link is healthy in that case: the
          * wearable received the command and refused it (for example while unlocked for payments).
          *
          * @param throwable Error thrown during script execution; may be null.
@@ -127,21 +126,13 @@ class ScriptHandler(
         fun isWearableErrorResponse(throwable: Throwable?): Boolean = findWearableErrorResponse(throwable) != null
 
         /**
-         * Returns the [WearableErrorResponseException] in the cause chain of [throwable], if there is one.
+         * Returns a wearable APDU error throwable in the cause chain of [throwable], if there is one.
          *
          * @param throwable Error thrown during script execution; may be null.
          * @return The wearable error response, or null when the failure is something else.
          */
-        fun findWearableErrorResponse(throwable: Throwable?): WearableErrorResponseException? {
-            var t: Throwable? = throwable
-            var depth = 0
-            while (t != null && depth < 8) {
-                if (t is WearableErrorResponseException) return t
-                t = t.cause
-                depth++
-            }
-            return null
-        }
+        fun findWearableErrorResponse(throwable: Throwable?): Throwable? =
+            WearableApduErrorProbe.findWearableErrorResponse(throwable)
 
         /**
          * Builds the log text for a wearable error response of a script: the error data that the wearable sent (the
@@ -153,7 +144,7 @@ class ScriptHandler(
          */
         fun wearableErrorLogText(throwable: Throwable?): String? {
             val wearableError = findWearableErrorResponse(throwable) ?: return null
-            val code = wearableError.errorDataHex.ifEmpty { "(none)" }
+            val code = WearableApduErrorProbe.errorDataHex(wearableError).ifEmpty { "(none)" }
             val command = ScriptErrorParser.failedSequence(throwable)?.toString() ?: "unknown"
             return "wearable error response, error data=$code, command=$command"
         }

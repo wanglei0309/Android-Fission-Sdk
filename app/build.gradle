@@ -133,7 +133,7 @@ dependencies {
     api rootProject.ext.dependencies["replaying"]
     api rootProject.ext.dependencies["utilcodex"]
 
-    // 宿主包内含 iwearable，Wearable 和 BLE 由 pay_wallet 提供与源码 Demo 一致的厂商 AAR。
+    // 宿主包内含 iwearable 与 Fission 主 BLE；pay_wallet 仅带英飞凌 Wearable/Wallet AAR（无 secora-ble-sdk）。
     implementation(name: 'fissionsdk_v2-release-v2.4.7-host', ext: 'aar')
 
     // 支付链路依赖（交付 aar 不内嵌，由宿主提供）
@@ -444,8 +444,6 @@ abstract class SecoraRecordCompat implements AsmClassVisitorFactory<Instrumentat
     @Override
     boolean isInstrumentable(ClassData data) {
         data.className in [
-            'com.infineon.secora.ble.BleConnectConfig',
-            'com.infineon.secora.ble.exclusive.WearableExclusiveClaim',
             'com.infineon.secora.wearable.util.CasdCertificates'
         ]
     }

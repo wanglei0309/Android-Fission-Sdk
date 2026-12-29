@@ -93,7 +93,7 @@ import com.infineon.secora.wallet.utils.helper.ConfiguredWalletIdentity
 import com.infineon.secora.wallet.utils.helper.PropertiesManager.isConfiguredWalletOemMismatch
 import com.infineon.secora.wallet.utils.helper.SecureElementScriptCoordinator
 import com.infineon.secora.wallet.utils.helper.showSecure
-import com.infineon.secora.ble.exclusive.WearableExclusiveClaim
+import com.infineon.secora.wallet.domain.wearable.ble.SecoraKitIdentity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -1873,11 +1873,11 @@ open class BaseFragment : Fragment() {
         // from this exact string, so a serial-less name makes this phone derive a different challenge than the
         // phone that ran Setup and Verify then fails with "wrong passcode".
         val storedName = StorageRepository.readString(PreferenceKey.DEVICE_NAME)
-        val storedSerial = WearableExclusiveClaim.kitHexSuffix(storedName)
+        val storedSerial = SecoraKitIdentity.kitHexSuffix(storedName)
         val addressTail = bleAddress.replace(":", "").lowercase().takeLast(6)
         // Only protect the name of this same kit (serial == tail of its BLE address).
         val wouldDowngrade = storedSerial != null && storedSerial == addressTail &&
-            WearableExclusiveClaim.kitHexSuffix(deviceNameForPref) == null
+            SecoraKitIdentity.kitHexSuffix(deviceNameForPref) == null
         if (!deviceNameForPref.isNullOrEmpty() && !wouldDowngrade) {
             StorageRepository.saveString(PreferenceKey.DEVICE_NAME, deviceNameForPref)
         }

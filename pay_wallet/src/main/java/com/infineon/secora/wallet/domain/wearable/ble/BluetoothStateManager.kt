@@ -21,10 +21,7 @@ import com.infineon.secora.wallet.data.local.StorageRepository
 import com.infineon.secora.wallet.data.local.preference.PreferenceKey
 import com.infineon.secora.wallet.logger.ApplicationLogger.Companion.getApplicationLogger
 import com.infineon.secora.wallet.utils.constants.Constants.SECORA
-import com.infineon.secora.ble.BleConnectConfig
 import com.infineon.secora.wearable.SecoraWearableSDK
-import com.infineon.secora.ble.SecoraBleAdapter
-import com.infineon.secora.ble.SecoraBleSDK
 import com.infineon.secora.iwearable.IOdmSharedLink
 import com.infineon.secora.iwearable.IWearable
 import java.util.Properties
@@ -505,12 +502,7 @@ object BluetoothStateManager {
             try {
                 when (old) {
                     is IOdmSharedLink -> old.releaseSharedTransport()
-                    else -> {
-                        old.disconnect()
-                        if (!PayExternalLaunch.usesFissionSharedBleTransport()) {
-                            SecoraBleSDK.getInstance().disconnectBLEDevice(old)
-                        }
-                    }
+                    else -> old.disconnect()
                 }
             } catch (_: Exception) {
                 // best-effort disconnect
@@ -537,24 +529,13 @@ object BluetoothStateManager {
      */
     /**
      * Reuses the Fission host shared SECORA link when the wallet was launched from the Titan demo.
-     * Infineon [SecoraBleSDK] must not open a second GATT in that mode.
+     * A second GATT (Infineon standalone BLE) must not open in that mode.
      */
     fun reuseHostSharedLinkIfAvailable(device: BluetoothDevice): IWearable? {
         if (!PayExternalLaunch.usesFissionSharedBleTransport()) return null
         val shared = activeProtocol as? IOdmSharedLink ?: return null
         val sharedAddr = shared.resolveBluetoothDevice()?.address
         return if (PayExternalLaunch.addressesMatch(sharedAddr, device.address)) shared else null
-    }
-
-    fun bleConnectConfig(context: Context, device: BluetoothDevice): BleConnectConfig {
-        val appContext = context.applicationContext
-        return BleConnectConfig(
-            device,
-            bleServiceUuid(appContext),
-            bleCccdUuid(appContext),
-            bleRequestUuid(appContext),
-            bleResponseUuid(appContext)
-        )
     }
 
     fun hostFissionBleRequiredMessage(): String = HOST_FISSION_BLE_REQUIRED

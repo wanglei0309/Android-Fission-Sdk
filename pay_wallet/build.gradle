@@ -89,11 +89,9 @@ configurations.all {
 dependencies {
     // 发卡后端中间件，英飞凌只提供 aar（含卡号录入界面等资源，必须完整打包）
     api(name: 'secora-wallet-sdk2.4.7', ext: 'aar')
-    // Fission 由宿主提供；厂商 Wearable 和 BLE 同时用于编译和运行。
+    // Fission 由宿主提供（含 iWearable / 共享 GATT）；不链接英飞凌 secora-ble-sdk。
     compileOnly(name: 'fissionsdk_v2-release-v2.4.7-host', ext: 'aar')
-    // iwearable is embedded in the host bundle.
     api(name: 'secora-wearable-sdk2.4.7', ext: 'aar')
-    api(name: 'secora-ble-sdk2.4.7', ext: 'aar')
 
     // 版本比英飞凌原工程略低：他们用 AGP 8.13，本工程是 8.5.2，
     // 更高版本的 AndroidX 构件带有 minAgpVersion 元数据，会直接拒绝构建。
