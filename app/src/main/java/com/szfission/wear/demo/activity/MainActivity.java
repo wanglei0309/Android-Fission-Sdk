@@ -791,6 +791,8 @@ public class MainActivity extends BaseActivity implements OnStreamListener, View
         tv_ai_test = findViewById(R.id.tv_ai_test);
         tv_pay_provision = findViewById(R.id.tv_pay_provision);
         com.szfission.wear.demo.pay.ChipEnvironment.bind(findViewById(R.id.tv_pay_environment));
+        findViewById(R.id.send_pay_reset_script).setOnClickListener(
+                v -> com.szfission.wear.demo.pay.ResetScriptTransfer.confirm(this));
 
         tvLog.setOnClickListener(this);
         tvActionConnect.setOnClickListener(this);

@@ -209,6 +209,13 @@
                 android:layout_height="wrap_content"
                 android:textAllCaps="false" />
 
+            <Button
+                android:id="@+id/send_pay_reset_script"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="下发 SE 恢复出厂脚本"
+                android:textAllCaps="false" />
+
             <TextView
                 android:id="@+id/tv_pay_provision"
                 android:text="@string/FUNC_PAY_PROVISION"

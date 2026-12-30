@@ -175,6 +175,13 @@ pay.connectOverFissionBle(context, new FissionPayCallback<FissionPaySession>() {
 2. 进入 `:pay_wallet` 的 `SplashActivity` → `MainActivity`（跳过 BLE 扫描与二次 GATT）  
 3. 退出钱包时 Host `MainActivity.onDestroy` **不要** `disconnectBle()`（v2.1.46 已修复）
 
+**恢复出厂脚本存储（0704H，demo 主页）：**
+
+1. `Application` 中已调用 `PayHostFssBridge.register()`，用于接收手表 **8704** 确认。  
+2. 主页选择 **测试芯片**（`ChipEnvironment`）并连接手表后，点 **「下发 SE 恢复出厂脚本」**。  
+3. Demo 从 `assets/reset_wearable_dsem_v1.bin`（1478 字节）经 `FissionSdkBleManage.sendPayResetScript()` 下发；仅存储，不在收包时执行擦除。  
+4. 参考协议：`docs/0704/Protocol-0704.md`（与 `支付卡片应用层协议.md` §0704 一致）。
+
 ---
 
 ## 五、API 参考
@@ -190,6 +197,7 @@ pay.connectOverFissionBle(context, new FissionPayCallback<FissionPaySession>() {
 | `connectOverFissionBle(context, callback)` | **推荐** 复用 Fission RxBLE 连接 |
 | `disconnect(session)` | 释放支付通道 |
 | `waitForBond` / `removeBond` | 配对等待 / 解绑 |
+| `sendPayResetScript(byte[] body)` | 下发 **0704** 完整脚本正文（`body` 长度 7–65535）；手表 **8704** 回 4 字节 CRC 表示落盘成功 |
 
 默认 GATT UUID（`FissionPayConfig.getDefault()`）：
 
