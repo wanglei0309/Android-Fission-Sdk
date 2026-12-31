@@ -24,7 +24,6 @@ This guide covers **adding payment** to an app that already uses **Fission SDK**
 
 | Option | Use case | Artifact |
 | --- | --- | --- |
-| **This demo (Titan)** | Fission primary BLE + shared GATT | `fission/fissionsdk_v2-release-v2.4.7-host.aar` + `layered/secora-wearable-sdk2.4.7.aar` + `secora-wallet-sdk2.4.7.aar`. **No** `secora-ble-sdk`; iWearable is provided by the Fission host AAR. |
 | **A. Monolithic (Titan)** | Replace one aar | `fissionsdk_v2-release-v2.4.7-monolithic.aar` (embeds iWearable + Wearable + legacy Fission modules) |
 | **B. Layered** | Match Infineon component versions independently | `layered/*` + `fissionsdk_v2-release-v2.4.7.aar` |
 

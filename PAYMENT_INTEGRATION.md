@@ -1,7 +1,8 @@
 # 支付能力接入说明（设备侧）
 
 > **当前 SDK 版本：** v2.4.7  
-> **分层打包与新增能力接入（推荐先读）：** [docs/PAYMENT_SDK_LAYERED_INTEGRATION_ZH.md](./docs/PAYMENT_SDK_LAYERED_INTEGRATION_ZH.md) · [EN](./docs/PAYMENT_SDK_LAYERED_INTEGRATION_EN.md)  
+> **客户自研 UI 完整集成（推荐交付客户）：** [ZH](./docs/CUSTOMER_APP_INTEGRATION_GUIDE_ZH.md) · [EN](./docs/CUSTOMER_APP_INTEGRATION_GUIDE_EN.md)  
+> **分层打包与新增能力接入：** [docs/PAYMENT_SDK_LAYERED_INTEGRATION_ZH.md](./docs/PAYMENT_SDK_LAYERED_INTEGRATION_ZH.md) · [EN](./docs/PAYMENT_SDK_LAYERED_INTEGRATION_EN.md)  
 > **架构说明：** [docs/PAYMENT_WATCH_SDK_ARCHITECTURE.md](./docs/PAYMENT_WATCH_SDK_ARCHITECTURE.md) · [docs/INFINEON_SDK_2_3_2_UPGRADE.md](./docs/INFINEON_SDK_2_3_2_UPGRADE.md)  
 > **详细 API 参考（本文）：** [PAYMENT_INTEGRATION_EN.md](./PAYMENT_INTEGRATION_EN.md)  
 > **版本变更记录：** [SDK_CHANGELOG.md](./SDK_CHANGELOG.md)  

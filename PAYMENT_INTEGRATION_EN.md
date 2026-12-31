@@ -1,6 +1,7 @@
 # Payment Integration (Device + Fission Host) — EN
 
 > **SDK stack:** Infineon **2.4.7** with **Fission SDK 2.4.7** ODM transport  
+> **Customer integration (custom UI, public APIs):** [EN](./docs/CUSTOMER_APP_INTEGRATION_GUIDE_EN.md) · [ZH](./docs/CUSTOMER_APP_INTEGRATION_GUIDE_ZH.md)  
 > **Layered integration (payment add-on):** [docs/PAYMENT_SDK_LAYERED_INTEGRATION_EN.md](./docs/PAYMENT_SDK_LAYERED_INTEGRATION_EN.md) · [ZH](./docs/PAYMENT_SDK_LAYERED_INTEGRATION_ZH.md)  
 > **Architecture:** [PAYMENT_WATCH_SDK_ARCHITECTURE.md](docs/PAYMENT_WATCH_SDK_ARCHITECTURE.md)
 

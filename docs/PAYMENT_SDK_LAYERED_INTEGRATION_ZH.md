@@ -51,8 +51,7 @@
 
 | 形态 | 适用客户 | 依赖 |
 | --- | --- | --- |
-| **本演示项目（Titan）** | Fission 主 BLE + 共享 GATT | `fission/fissionsdk_v2-release-v2.4.7-host.aar` + `layered/secora-wearable-sdk2.4.7.aar` + `secora-wallet-sdk2.4.7.aar`。**不**依赖 `secora-ble-sdk`；iWearable 由宿主 Fission 包提供。 |
-| **A. 单体包（旧版）** | 已用 `bundle_core` 的客户，一次替换 aar | `fission/fissionsdk_v2-release-v2.4.7-monolithic.aar`（内嵌 `iwearable` + `secora_wearable` + 原 Fission 模块） |
+| **A. 单体包（推荐 Titan）** | 已用 `bundle_core` 的客户，一次替换 aar | `fission/fissionsdk_v2-release-v2.4.7-monolithic.aar`（内嵌 `iwearable` + `secora_wearable` + 原 Fission 模块） |
 | **B. 分层组合** | 需与英飞凌组件版本独立升级 | `layered/*` + `fission/fissionsdk_v2-release-v2.4.7.aar` |
 
 ---
